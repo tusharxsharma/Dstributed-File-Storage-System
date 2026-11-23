@@ -174,7 +174,9 @@ Result<HttpResponse> request(const StorageNode& node, std::string_view method,
     ::freeaddrinfo(addresses);
     if (connected.get() < 0) return Result<HttpResponse>::failure(connect_error);
 
-    std::string headers = std::string(method) + " /v1/chunks/" + chunk_id +
+    const std::string route = chunk_id.empty() && method == "GET"
+        ? "/healthz" : "/v1/chunks/" + chunk_id;
+    std::string headers = std::string(method) + " " + route +
         " HTTP/1.1\r\nHost: " + endpoint.value().host + "\r\nConnection: close\r\n";
     if (method == "PUT") headers += "Content-Length: " + std::to_string(body.size()) + "\r\n";
     headers += "\r\n";
@@ -225,8 +227,29 @@ Result<ChunkWriteMetadata> ReplicatedChunkStorage::put_chunk(
         return Result<ChunkWriteMetadata>::failure("chunk id contains unsafe filename characters");
     if (data.size() > kMaxChunkSizeBytes)
         return Result<ChunkWriteMetadata>::failure("chunk exceeds the 4 MiB limit");
+    std::vector<StorageNode> healthy_nodes;
+    std::vector<std::string> unavailable_nodes;
+    for (const auto& node : nodes_) {
+        const auto health = request(node, "GET", "");
+        if (health && health.value().status == 200 &&
+            health.value().body.find("\"status\":\"ok\"") != std::string::npos) {
+            healthy_nodes.push_back(node);
+        } else {
+            unavailable_nodes.push_back(node.node_id);
+        }
+    }
+    if (healthy_nodes.size() < replication_factor_) {
+        std::string message = "insufficient healthy nodes for replication factor " +
+            std::to_string(replication_factor_) + " (healthy: " +
+            std::to_string(healthy_nodes.size()) + ")";
+        if (!unavailable_nodes.empty()) {
+            message += "; unavailable:";
+            for (const auto& id : unavailable_nodes) message += " " + id;
+        }
+        return Result<ChunkWriteMetadata>::failure(std::move(message));
+    }
     const auto selected = PlacementPolicy{}.select_replicas(
-        chunk_id, nodes_, replication_factor_);
+        chunk_id, healthy_nodes, replication_factor_);
     if (!selected) return Result<ChunkWriteMetadata>::failure(selected.error());
     const char* payload = data.empty() ? "" : reinterpret_cast<const char*>(data.data());
     const std::string_view bytes(payload, data.size());

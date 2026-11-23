@@ -124,6 +124,15 @@ int main(int argc, char** argv) {
         const auto manifest = catalog.inspect(argv[3]);
         if (!manifest) return report_error(manifest.error());
         print_manifest(manifest.value());
+        for (const auto& chunk : manifest.value().chunks) {
+            std::cout << "chunk[" << chunk.sequence << "]: " << chunk.chunk_id << '\t'
+                      << chunk.size_bytes << '\t' << chunk.sha256 << "\treplicas=";
+            for (std::size_t index = 0; index < chunk.replica_node_ids.size(); ++index) {
+                if (index != 0U) std::cout << ',';
+                std::cout << chunk.replica_node_ids[index];
+            }
+            std::cout << '\n';
+        }
         return 0;
     }
 

@@ -14,7 +14,7 @@ struct StorageNode {
 };
 
 // Deterministic rendezvous hashing over the supplied healthy-node snapshot.
-// This selects candidates only; it does not probe health or write replicas.
+// Health probing and replica writes are handled by ReplicatedChunkStorage.
 class PlacementPolicy {
 public:
     [[nodiscard]] Result<std::vector<StorageNode>> select_replicas(

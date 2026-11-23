@@ -12,13 +12,17 @@ ROOT=$(mktemp -d "${TMPDIR:-/tmp}/dfs-distributed-XXXXXX")
 COORDINATOR_ROOT="$ROOT/coordinator"
 NODE_A_ROOT="$ROOT/node-a"
 NODE_B_ROOT="$ROOT/node-b"
+NODE_C_ROOT="$ROOT/node-c"
 LOG_A="$ROOT/node-a.log"
 LOG_B="$ROOT/node-b.log"
+LOG_C="$ROOT/node-c.log"
 BASE_PORT=$((30000 + $$ % 24000))
 PORT_A=$BASE_PORT
 PORT_B=$((BASE_PORT + 1))
+PORT_C=$((BASE_PORT + 2))
 PID_A=
 PID_B=
+PID_C=
 
 stop_node() {
     local pid=$1
@@ -31,6 +35,7 @@ stop_node() {
 cleanup() {
     stop_node "$PID_A"
     stop_node "$PID_B"
+    stop_node "$PID_C"
     rm -rf -- "$ROOT"
 }
 trap cleanup EXIT
@@ -58,8 +63,11 @@ wait_health() {
 PID_A=$!
 "$NODE" "$NODE_B_ROOT" "$PORT_B" >"$LOG_B" 2>&1 &
 PID_B=$!
+"$NODE" "$NODE_C_ROOT" "$PORT_C" >"$LOG_C" 2>&1 &
+PID_C=$!
 wait_health "$PORT_A" || { echo "node A did not become healthy" >&2; cat "$LOG_A" >&2; exit 1; }
 wait_health "$PORT_B" || { echo "node B did not become healthy" >&2; cat "$LOG_B" >&2; exit 1; }
+wait_health "$PORT_C" || { echo "node C did not become healthy" >&2; cat "$LOG_C" >&2; exit 1; }
 
 SOURCE="$ROOT/source.bin"
 RESTORED="$ROOT/restored.bin"
@@ -67,6 +75,7 @@ dd if=/dev/zero of="$SOURCE" bs=1M count=4 status=none
 printf 'distributed-tail-data\n' >>"$SOURCE"
 
 NODES=("node-a=127.0.0.1:$PORT_A" "node-b=127.0.0.1:$PORT_B")
+ALL_NODES=("node-a=127.0.0.1:$PORT_A" "node-b=127.0.0.1:$PORT_B" "node-c=127.0.0.1:$PORT_C")
 FAILURE_SOURCE="$ROOT/failed-upload.bin"
 printf 'partial-replica-write' >"$FAILURE_SOURCE"
 stop_node "$PID_B"
@@ -121,4 +130,42 @@ wait_health "$PORT_A" || { echo "restarted node A did not become healthy" >&2; c
 "$CLI" "$COORDINATOR_ROOT" remote-delete "failover-file" 2 "${NODES[@]}"
 [[ "$("$CLI" "$COORDINATOR_ROOT" remote-list)" == "no files" ]]
 
-echo "two-node strict upload, corruption/node failover, and resumable delete passed"
+# Upload probes health and chooses the two live members, rather than failing on
+# a down member that would have ranked inside the replication set.
+stop_node "$PID_A"
+wait "$PID_A" || true
+PID_A=
+printf 'health-aware placement' >"$ROOT/health-aware.bin"
+"$CLI" "$COORDINATOR_ROOT" remote-upload "$ROOT/health-aware.bin" "health-aware" 2 "${ALL_NODES[@]}"
+inspection=$("$CLI" "$COORDINATOR_ROOT" remote-inspect "health-aware")
+[[ "$inspection" == *"replicas=node-b,node-c"* || "$inspection" == *"replicas=node-c,node-b"* ]] || {
+    echo "replica placement did not use exactly the healthy nodes: $inspection" >&2
+    exit 1
+}
+
+# With only one healthy member, replication factor two must fail and the file
+# must remain unpublished.
+stop_node "$PID_B"
+wait "$PID_B" || true
+PID_B=
+if "$CLI" "$COORDINATOR_ROOT" remote-upload "$ROOT/health-aware.bin" "insufficient-health" 2 "${ALL_NODES[@]}" \
+        >"$ROOT/health-fail.out" 2>"$ROOT/health-fail.err"; then
+    echo "upload unexpectedly succeeded with fewer healthy nodes than the replication factor" >&2
+    exit 1
+fi
+[[ "$("$CLI" "$COORDINATOR_ROOT" remote-list)" != *"insufficient-health"* ]] || {
+    echo "insufficient-health upload published a manifest" >&2
+    exit 1
+}
+"$NODE" "$NODE_B_ROOT" "$PORT_B" >"$LOG_B" 2>&1 &
+PID_B=$!
+wait_health "$PORT_B" || { echo "node B did not become healthy after restart" >&2; cat "$LOG_B" >&2; exit 1; }
+
+# The committed manifest routes around the nodes that were not selected.
+stop_node "$PID_B"
+wait "$PID_B" || true
+PID_B=
+"$CLI" "$COORDINATOR_ROOT" remote-download "health-aware" "$ROOT/health-aware-restored.bin" 2 "${ALL_NODES[@]}"
+cmp "$ROOT/health-aware.bin" "$ROOT/health-aware-restored.bin"
+
+echo "three-node health-aware placement, replica failover, and resumable delete passed"

@@ -253,3 +253,17 @@ Day 7: define and test same-chunk and same-manifest concurrency semantics, start
 ### Verification
 - Pinned Ubuntu 24.04 Docker build passed with ASan/UBSan; CTest passed **57/57** tests in **5.41 seconds**, including the two-process distributed lifecycle.
 - `git diff --check` passed. Remote GitHub Actions verification is still pending.
+
+
+## 2026-11-23 — Delivery Day 9 increment: point-in-time health-aware placement
+
+### Implemented
+- `ReplicatedChunkStorage` probes every configured node's `/healthz` before each chunk write and runs rendezvous placement only over nodes that report healthy.
+- If the healthy set is smaller than the configured replication factor, the write fails before payload transfer; no file manifest is published.
+- `remote-inspect` now prints ordered replica IDs per chunk to make the saved placement reviewable.
+- Extended the distributed lifecycle to three processes. It verifies healthy-pair placement with one node down, rejects RF=2 with only one node healthy, and reads from persisted placement after another node stops.
+
+### Verification
+- Pinned Ubuntu 24.04 Docker build passed with ASan/UBSan; CTest passed **57/57** tests in **5.59 seconds**.
+- Health is a point-in-time probe, not background monitoring. A node can fail between probe and write; the PUT acknowledgement still decides whether the chunk write succeeds.
+- Remote GitHub Actions verification remains pending.

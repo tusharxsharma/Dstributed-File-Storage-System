@@ -24,7 +24,7 @@ flowchart LR
     MS --> Meta[(Local manifest file)]
 ```
 
-The catalog supports persistent upload/list/inspect/download/delete behavior. UNIX `dfsctl remote-*` commands use rendezvous placement and replicate each chunk across a statically supplied set of loopback `dfsnode` processes. Manifest v2 stores ordered replica node IDs per chunk; v1 remains readable and uses the deterministic placement fallback. The coordinator publishes the file manifest only after every selected replica acknowledges every chunk. Reads fail over across recorded replicas and deletion can resume from its tombstone. Dynamic health discovery, automatic repair, authentication/TLS and cross-host networking remain unimplemented.
+The catalog supports persistent upload/list/inspect/download/delete behavior. UNIX `dfsctl remote-*` commands probe `/healthz` before each chunk write, then use rendezvous placement to replicate across healthy nodes from the statically supplied loopback `dfsnode` set. Manifest v2 stores ordered replica node IDs per chunk; v1 remains readable and uses deterministic placement fallback. The coordinator publishes the file manifest only after every selected replica acknowledges every chunk. Reads fail over across recorded replicas and deletion can resume from its tombstone. This is point-in-time write health checking, not a background health service. Automatic repair, authentication/TLS and cross-host networking remain unimplemented.
 
 ## Target deployment shape
 
@@ -59,7 +59,7 @@ The catalog owns logical file metadata and placement decisions. Each storage nod
 ### Upload (current multi-process prototype)
 
 1. CLI receives the coordinator root, replication factor and static node IDs/endpoints.
-2. Stream each chunk through `ReplicatedChunkStorage`; rendezvous placement selects replicas.
+2. For each chunk, probe `/healthz` on configured nodes and pass the healthy snapshot to rendezvous placement.
 3. Require HTTP 201 from every selected node and record ordered replica IDs in the manifest.
 4. Publish the manifest only after all chunks have succeeded; failed upload can leave orphan chunks.
 

@@ -50,7 +50,7 @@ remote-download:
 ## Verification
 
 - Ran `scripts/test-container.ps1` against the pinned Ubuntu 24.04 image with C++20, ASan and UBSan.
-- Configure and build passed; **57/57** CTest tests passed in **5.41 seconds**, including manifest v1 compatibility and v2 placement persistence checks.
+- Configure and build passed; **57/57** CTest tests passed in **5.59 seconds**, including manifest v1 compatibility and v2 placement persistence checks.
 - The distributed lifecycle test launches two node processes, writes a multi-chunk file to both selected replicas, reads it back, corrupts the preferred replica and verifies fallback, stops the preferred node and verifies another fallback, observes a failed delete and tombstone, restarts the node, and completes deletion on retry.
 - The test also stops a node during upload and verifies the coordinator did not publish the manifest when every selected replica did not acknowledge.
 
@@ -65,7 +65,7 @@ remote-download:
 ## Important limitations
 
 - `dfsnode` and the remote client are POSIX/UNIX-only. The node binds to loopback; the automated multi-node test uses separate processes on the same host.
-- There is no authentication, TLS, cross-host deployment mode, dynamic node health discovery, durable membership registry, coordinator failover, background repair, or backpressure queue.
+- There is no authentication, TLS, cross-host deployment mode, background health monitoring, durable membership registry, coordinator failover, background repair, or backpressure queue. A later milestone adds a point-in-time health probe during writes.
 - A checksum failure and a missing node both cause that replica request to fail; the adapter tries another selected replica but does not repair the failed copy.
 - This is an interview/demo prototype, not production-ready distributed storage.
 
