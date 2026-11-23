@@ -14,7 +14,7 @@
 | `FileTransfer` | Stream source files into chunks and reconstruct verified output through `ChunkStorage` | `src/core/file_transfer.cpp` |
 | `ManifestStore` | Encode, validate, durably publish and load file manifests | `src/core/manifest_store.cpp` |
 | `FileCatalog` | Persistent upload/list/inspect/download/delete workflow with injectable local or replicated chunk storage | `src/core/file_catalog.cpp` |
-| `dfsctl` | CLI front-end for local catalog operations | `src/cli/main.cpp` |
+| `dfsctl` | CLI front-end for local and static-membership replicated catalog operations, including explicit repair | `src/cli/main.cpp` |
 | `dfsnode` | POSIX loopback HTTP process; health, Prometheus text counters, bounded chunk PUT/GET/DELETE | `src/node/main.cpp` |
 | `PlacementPolicy` | Deterministic rendezvous-hash candidate selection over a supplied node snapshot | `src/core/placement_policy.cpp` |
 | `ReplicatedChunkStorage` | Probe health for writes, persist selected replicas, fail over reads, repair corrupt/missing selected copies, and remove all selected copies | `src/core/replicated_chunk_storage.cpp` (UNIX) |

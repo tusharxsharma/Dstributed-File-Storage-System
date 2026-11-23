@@ -14,7 +14,7 @@ flowchart LR
     ReplicaStore --> Placement[PlacementPolicy]
     ReplicaStore --> NodeA[dfsnode A]
     ReplicaStore --> NodeB[dfsnode B]
-    Probe[Local health probe] --> Node[dfsnode]
+    Probe[Write-time /healthz probe] --> Node[dfsnode]
     Prometheus[Prometheus scraper] --> Node
     Node --> Catalog
     Catalog --> FT[FileTransfer]
@@ -103,6 +103,7 @@ The current library returns explicit errors for malformed metadata, missing/corr
 - The local path-lock registry is a fixed 257 mutex stripes.
 - The target should bound network buffers, in-flight chunk requests, retry queues, and repair concurrency; backpressure must be explicit.
 - The project targets a reproducible local multi-node demo and a single-node deployment. Large-cluster scheduling, automatic rebalancing, and cloud-scale control planes are out of scope.
+- The current loopback-only endpoint configuration is not a cross-host or AWS deployment profile. No cloud infrastructure files are provided until authentication, transport security, and an intentional bind/network policy exist.
 
 ## Security boundary
 

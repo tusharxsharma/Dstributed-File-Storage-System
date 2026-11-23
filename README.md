@@ -18,7 +18,7 @@ Remaining: background health monitoring, automatic repair and orphan collection,
 - GoogleTest
 - OpenSSL Crypto for SHA-256
 - POSIX sockets and a bounded HTTP chunk protocol for the local prototype
-- Docker for reproducible Linux builds and integration tests
+- Docker for reproducible Linux builds, integration tests, and Release benchmarking
 - Prometheus text counters at each node's loopback `/metrics` endpoint
 
 ## Build

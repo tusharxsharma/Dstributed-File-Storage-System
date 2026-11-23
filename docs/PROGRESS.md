@@ -287,3 +287,8 @@ Day 7: define and test same-chunk and same-manifest concurrency semantics, start
 ### Verification
 - The full pinned Ubuntu 24.04 Docker build with ASan/UBSan passed **57/57** CTest tests in **6.14 seconds**, including `/metrics` counter checks.
 - The Release benchmark build passed and all three 64 MiB downloads were byte-identical to their sources.
+
+### Remaining for final delivery
+- Complete the requirement-by-requirement HLD/LLD and setup audit, resolving any contradictory status claims.
+- Confirm the scheduled project reminder/automation if its record is accessible in the current Codex environment.
+- Run one final clean-tree build/test check after the documentation review. Remote CI and GitHub publication remain gated on final verification.
