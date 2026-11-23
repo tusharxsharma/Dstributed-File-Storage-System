@@ -15,6 +15,7 @@ flowchart LR
     ReplicaStore --> NodeA[dfsnode A]
     ReplicaStore --> NodeB[dfsnode B]
     Probe[Local health probe] --> Node[dfsnode]
+    Prometheus[Prometheus scraper] --> Node
     Node --> Catalog
     Catalog --> FT[FileTransfer]
     FT --> CS[ChunkStore]
@@ -24,7 +25,7 @@ flowchart LR
     MS --> Meta[(Local manifest file)]
 ```
 
-The catalog supports persistent upload/list/inspect/download/delete behavior. UNIX `dfsctl remote-*` commands probe `/healthz` before each chunk write, then use rendezvous placement to replicate across healthy nodes from the statically supplied loopback `dfsnode` set. Manifest v2 stores ordered replica node IDs per chunk; v1 remains readable and uses deterministic placement fallback. The coordinator publishes the file manifest only after every selected replica acknowledges every chunk. Reads fail over across recorded replicas and deletion can resume from its tombstone. This is point-in-time write health checking, not a background health service. Automatic repair, authentication/TLS and cross-host networking remain unimplemented.
+The catalog supports persistent upload/list/inspect/download/delete behavior. UNIX `dfsctl remote-*` commands probe `/healthz` before each chunk write, then use rendezvous placement to replicate across healthy nodes from the statically supplied loopback `dfsnode` set. Manifest v2 stores ordered replica node IDs per chunk; v1 remains readable and uses deterministic placement fallback. The coordinator publishes the file manifest only after every selected replica acknowledges every chunk. Reads fail over across recorded replicas, `remote-repair` restores damaged copies after checksum verification, and deletion can resume from its tombstone. `/metrics` exports process-local Prometheus counters. Health probing and repair are operator-triggered; neither runs in the background. Authentication/TLS and cross-host networking remain unimplemented.
 
 ## Target deployment shape
 
@@ -44,7 +45,7 @@ flowchart TB
     Monitor --> RPC
 ```
 
-The catalog owns logical file metadata and placement decisions. Each storage node owns its local chunk bytes and reports health/capacity. Client requests must not claim success until the metadata commit rule for the selected replication policy has been met. The exact rule (for example, all replicas versus a configured quorum) must be implemented and tested before it is documented as a guarantee.
+In the target design, the catalog owns logical file metadata and placement decisions while each storage node owns its local chunk bytes. The current prototype requires all selected replicas to acknowledge each chunk before committing the manifest; it does not implement quorum writes or a dynamic membership registry.
 
 ## Main flows
 
@@ -90,11 +91,11 @@ For each chunk, choose a healthy replica, verify the bytes, and try another repl
 - The current local chunk publication uses rename but does not fsync the chunk or directory. Manifest save requests POSIX file and directory sync in a defined order. Neither is a universal hardware-level power-loss promise.
 - The current upload has no transaction spanning all chunks and manifest publication. A failed upload may leave unreferenced chunk files.
 - Delete hides metadata before chunk cleanup. If interrupted, retrying delete resumes from the tombstone; there is no orphan-chunk collector yet.
-- Target consistency, versioning, idempotency, replication factor, and failure recovery remain open until implemented and exercised by tests.
+- File versioning, idempotency keys, cross-process metadata coordination, and recovery from correlated failures remain open design areas.
 
 ## Availability and failure model
 
-The current library returns explicit errors for malformed metadata, missing/corrupt chunks, I/O failures, and publication uncertainty after manifest rename. It assumes the local filesystem remains available. The target system should tolerate one node failure when the configured number of verified replicas remain, and should repair under bounded concurrency. It should not claim availability under correlated disk, network, or metadata-store failure without a corresponding design.
+The current library returns explicit errors for malformed metadata, missing/corrupt chunks, I/O failures, and publication uncertainty after manifest rename. The prototype fails closed when fewer healthy nodes than the replication factor respond, reads from surviving recorded replicas, and supports explicit sequential repair when a valid source remains. It assumes the local filesystem and coordinator metadata remain available. It does not claim availability under correlated disk, network, or metadata-store failures.
 
 ## Scale and resource bounds
 

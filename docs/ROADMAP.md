@@ -1,6 +1,6 @@
 # 10-Day Delivery Roadmap
 
-This plan compresses the original 30-day outline into ten daily work sessions for one developer. Delivery days 1–4 cover repository milestones 1–6. Delivery days 5–8 are locally verified; two delivery sessions remain through the November 29 goal. The repository's dated technical notes retain their original milestone numbers.
+This plan compresses the original 30-day outline into ten daily work sessions for one developer. Delivery days 1–4 cover repository milestones 1–6. Delivery days 5–9 are locally verified; one delivery session remains through the November 29 goal. The repository's dated technical notes retain their original milestone numbers.
 
 The scheduled project goal is November 29, 2026. Each session must finish a coherent, tested increment and update the learning notes. Keep the design as one practical system with clear process boundaries; do not add microservices or Kubernetes.
 
@@ -14,8 +14,8 @@ The scheduled project goal is November 29, 2026. Each session must finish a cohe
 | 6 | Verified locally; remote CI pending | Metadata and user interface | Persistent local catalog plus CLI for upload, list/inspect, download and delete; document lifecycle and consistency limits |
 | 7 | Verified locally; remote CI pending | Storage-node process | Add a UNIX loopback node process with catalog health, bounded chunk PUT/GET/DELETE, and graceful shutdown |
 | 8 | Verified locally; remote CI pending | Node API and placement | Multi-process coordinator uses rendezvous placement, persists per-chunk replica IDs in manifest v2, reads v1 manifests compatibly, requires all selected replica acknowledgements, and handles read failover and retryable deletes |
-| 9 | In progress | Failure handling | Probe node health during writes; provide explicit bounded checksum-verified repair and retry behavior; define remaining failure limits |
-| 10 | Planned | Operations and final validation | Repeatable multi-node local demo, logs/metrics, deployment instructions, benchmarks with stated workload, final architecture/LLD review and full verification |
+| 9 | Verified locally; remote CI pending | Failure handling | Probe node health during writes; provide explicit bounded checksum-verified repair and retry behavior; define remaining failure limits |
+| 10 | In progress | Operations and final validation | Basic Prometheus counters, Release-mode local transfer baseline, setup/run docs, final architecture/LLD review and full verification |
 
 ## Current repository state
 
@@ -25,7 +25,7 @@ Repository milestones 1–6 are implemented and recorded in `docs/PROGRESS.md` a
 
 - Preserve bounded payload memory, checksums, manifest validation and the established durability ordering.
 - Keep guarantees explicit: a process-local lock is not a cross-process lock, and POSIX fsync/rename behavior is not a universal power-loss guarantee.
-- Use C++20, CMake, GoogleTest and OpenSSL. Add gRPC, Docker, PostgreSQL, Prometheus or Grafana only when the upcoming milestone requires them and the project can build and run reproducibly.
+- Use C++20, CMake, GoogleTest and OpenSSL. Docker supplies reproducible build/test/benchmark environments; Prometheus scrapes basic node counters. Add no extra service unless the milestone requires it and it can build and run reproducibly.
 - Run the full CI build/test workflow at integration points and fix failures before marking a day complete.
 - Include a repeatable local multi-node walkthrough, truthful limitations and exact verification evidence in the final documentation.
 - Keep daily learning notes local in this repository until the user begins studying them.

@@ -2,7 +2,7 @@
 
 ## Delivery schedule status (November 23, 2026)
 
-The ten-session delivery plan treats repository milestones 1–6 as work completed in delivery sessions 1–4, matching the user's schedule count while preserving the dated engineering history below. Two delivery sessions remain through the November 29, 2026 goal. Repository milestones Day 7 (local concurrency), Day 8 (catalog/CLI), and Day 9 (node process/chunk API), plus delivery session 8 (replicated coordinator), are verified locally. Do not renumber or rewrite the earlier dated notes to force the two numbering systems to match.
+The ten-session delivery plan treats repository milestones 1–6 as work completed in delivery sessions 1–4, matching the user's schedule count while preserving the dated engineering history below. One delivery session remains through the November 29, 2026 goal. Repository milestones Day 7 (local concurrency), Day 8 (catalog/CLI), Day 9 (node process/chunk API), and delivery session 9 (replica health and explicit repair) are verified locally. Do not renumber or rewrite the earlier dated notes to force the two numbering systems to match.
 
 ## 2026-11-23 — Delivery Day 8: deterministic replica candidate selection
 
@@ -273,3 +273,17 @@ Day 7: define and test same-chunk and same-manifest concurrency semantics, start
 - The operation processes one chunk/node request at a time and returns an error if there is no verified source or an unavailable target; callers can retry after recovery.
 - The three-node integration corrupts a selected copy, repairs it from the healthy copy, then stops the healthy source and proves the repaired copy is readable.
 - Re-ran the full pinned Docker build with ASan/UBSan: **57/57** CTest tests passed in **6.27 seconds**, including rejection when every replica fails the manifest checksum. `git diff --check` remains clean; remote CI is pending.
+
+
+## 2026-11-23 — Delivery Day 10 increment: node metrics and transfer baseline
+
+### Implemented
+- Added `GET /metrics` to `dfsnode`, exporting process-local Prometheus counters for accepted HTTP requests, responses, error responses, and chunk PUT/GET/DELETE requests.
+- Added `deploy/prometheus.yml` for three loopback node ports and integration assertions for operation and error counters. The node remains loopback-only; Prometheus must run in the same host network namespace unless the node's bind/network policy is intentionally changed.
+- Added a Release-mode Docker benchmark and a local Linux runner. Each run creates a 64 MiB zero-filled file, measures local catalog upload plus download, and verifies the restored bytes.
+- Measured three runs in an Ubuntu 24.04 Docker Desktop container: 478 ms / 267.73 MiB/s, 309 ms / 413.84 MiB/s, and 267 ms / 479.26 MiB/s combined upload-plus-download throughput. Median: 413.84 MiB/s. Host hardware/cache details were not captured, so this is a local baseline only.
+- Recorded the workload, exact results, reproduction commands, and limitations in `docs/benchmarks/LOCAL-2026-11-23.md`.
+
+### Verification
+- The full pinned Ubuntu 24.04 Docker build with ASan/UBSan passed **57/57** CTest tests in **6.14 seconds**, including `/metrics` counter checks.
+- The Release benchmark build passed and all three 64 MiB downloads were byte-identical to their sources.

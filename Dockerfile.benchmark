@@ -1,0 +1,17 @@
+FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates cmake g++ libssl-dev make \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+COPY . .
+
+RUN cmake -S . -B build-release \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_TESTING=OFF \
+    && cmake --build build-release --parallel 2
+
+ENTRYPOINT ["/bin/bash", "scripts/benchmark-local.sh", "./build-release/dfsctl"]

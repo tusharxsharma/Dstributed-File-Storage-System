@@ -2,7 +2,7 @@
 
 ## Status convention
 
-**Implemented** describes code present in the current worktree or repository history. **Planned** describes the target distributed system and is not an available feature yet. Repository Days 7–9 and delivery day 8 are locally verified; remote CI is pending.
+**Implemented** describes code present in the current worktree or repository history. **Planned** describes the target distributed system and is not an available feature yet. Repository Days 7–9 and delivery days 8–9 are locally verified; remote CI is pending.
 
 ## Current modules
 
@@ -15,9 +15,9 @@
 | `ManifestStore` | Encode, validate, durably publish and load file manifests | `src/core/manifest_store.cpp` |
 | `FileCatalog` | Persistent upload/list/inspect/download/delete workflow with injectable local or replicated chunk storage | `src/core/file_catalog.cpp` |
 | `dfsctl` | CLI front-end for local catalog operations | `src/cli/main.cpp` |
-| `dfsnode` | POSIX loopback HTTP process; catalog health plus bounded chunk PUT/GET/DELETE | `src/node/main.cpp` |
+| `dfsnode` | POSIX loopback HTTP process; health, Prometheus text counters, bounded chunk PUT/GET/DELETE | `src/node/main.cpp` |
 | `PlacementPolicy` | Deterministic rendezvous-hash candidate selection over a supplied node snapshot | `src/core/placement_policy.cpp` |
-| `ReplicatedChunkStorage` | Write every selected replica, read from the first responding selected node, and remove all selected copies | `src/core/replicated_chunk_storage.cpp` (UNIX) |
+| `ReplicatedChunkStorage` | Probe health for writes, persist selected replicas, fail over reads, repair corrupt/missing selected copies, and remove all selected copies | `src/core/replicated_chunk_storage.cpp` (UNIX) |
 | Path mutex helper | Provide fixed-size process-wide path stripes | `include/dfs/storage/detail/path_mutex.hpp` (Day 7, locally verified) |
 | `Result<T>` | Return success values or explicit error strings | `include/dfs/common/result.hpp` |
 
@@ -119,17 +119,16 @@ On POSIX: validate and encode in memory; acquire the path stripe; create a uniqu
 - `repair_chunk` reads selected replicas until it finds bytes matching the manifest size and SHA-256, then rewrites any missing/corrupt copy. It processes one chunk and one node request at a time; if no valid source exists or a target is unavailable, it returns an error for the caller to retry. It does not change manifest placement or run in the background.
 - The node endpoint map is supplied with each command. It must contain every node ID referenced by a version 2 manifest; version 1 manifests use current placement as a compatibility fallback. Health is checked during writes and explicit repair, not monitored in the background. TLS/authentication and cross-host deployment are not implemented.
 
-## Target modules (planned)
+## Remaining target modules
 
 | Module | Planned responsibility |
 |---|---|
-| Storage-node file service | Extend the current chunk API with a bounded logical-file API and readiness/draining states |
-| Node RPC | Store/read/check chunk requests with bounded message size, deadlines, and explicit error mapping |
-| Placement coordinator | Probe `/healthz` before writes, invoke the selector over healthy nodes, persist assignments, and enforce the replication acknowledgement rule; continuous health tracking remains future work |
-| Repair workflow | `remote-repair` verifies a source against manifest size/SHA-256 and restores selected missing/corrupt copies sequentially; retry is explicit |
-| Distributed client commands | Remote upload/list/inspect/download/delete/repair are implemented; background health and repair remain planned |
+| Membership service | Persist node identities/endpoints and track health beyond write-time probes |
+| Background repair and orphan collector | Periodically locate degraded manifests and clean unreferenced chunks under bounded limits |
+| Secure cross-host transport | Add authentication/TLS, authorization and an explicit non-loopback deployment configuration |
+| Coordinator availability | Define cross-process metadata locking, restart recovery and coordinator failover policy |
 
-The local chunk API and a static-membership file coordinator are present. The current remote workflow is an interview/demo prototype, not a secure production distributed service. Remaining modules include background health monitoring, a remote metadata API, bounded repair, authentication/TLS, and cross-host deployment.
+The local chunk API and a static-membership file coordinator are present. The current remote workflow is an interview/demo prototype, not a secure production distributed service. The explicit repair command is sequential; remaining work includes background health/repair, orphan collection, cross-process coordination, authentication/TLS and cross-host deployment.
 
 ## Test map
 

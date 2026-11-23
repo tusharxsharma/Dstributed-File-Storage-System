@@ -20,6 +20,17 @@ namespace {
 volatile std::sig_atomic_t stop_requested = 0;
 volatile std::sig_atomic_t listening_socket = -1;
 
+struct NodeMetrics {
+    std::uint64_t http_requests_total{};
+    std::uint64_t http_responses_total{};
+    std::uint64_t http_errors_total{};
+    std::uint64_t chunk_put_requests_total{};
+    std::uint64_t chunk_get_requests_total{};
+    std::uint64_t chunk_delete_requests_total{};
+};
+
+NodeMetrics node_metrics;
+
 void request_stop(int) {
     stop_requested = 1;
     const auto socket = static_cast<int>(listening_socket);
@@ -54,6 +65,8 @@ bool send_all(int socket, std::string_view data) {
 
 void respond(int client, int status, std::string_view reason,
              std::string_view body, std::string_view content_type = "application/json") {
+    ++node_metrics.http_responses_total;
+    if (status >= 400) ++node_metrics.http_errors_total;
     const std::string response = "HTTP/1.1 " + std::to_string(status) + " " +
         std::string(reason) + "\r\nContent-Type: " + std::string(content_type) + "\r\n" +
         "Content-Length: " + std::to_string(body.size()) +
@@ -138,13 +151,41 @@ bool read_request(int client, HttpRequest& request) {
 
 void handle_request(int client, const HttpRequest& request,
                     dfs::FileCatalog& catalog, const dfs::ChunkStore& chunks) {
+    constexpr std::string_view kChunkPrefix = "/v1/chunks/";
+    if (request.target.starts_with(kChunkPrefix)) {
+        if (request.method == "PUT") ++node_metrics.chunk_put_requests_total;
+        else if (request.method == "GET") ++node_metrics.chunk_get_requests_total;
+        else if (request.method == "DELETE") ++node_metrics.chunk_delete_requests_total;
+    }
+    if (request.method == "GET" && request.target == "/metrics") {
+        std::ostringstream metrics;
+        metrics << "# HELP dfs_node_http_requests_total HTTP requests handled by this node.\n"
+                << "# TYPE dfs_node_http_requests_total counter\n"
+                << "dfs_node_http_requests_total " << node_metrics.http_requests_total << '\n'
+                << "# HELP dfs_node_http_responses_total HTTP responses emitted by this node.\n"
+                << "# TYPE dfs_node_http_responses_total counter\n"
+                << "dfs_node_http_responses_total " << node_metrics.http_responses_total << '\n'
+                << "# HELP dfs_node_http_errors_total HTTP error responses emitted by this node.\n"
+                << "# TYPE dfs_node_http_errors_total counter\n"
+                << "dfs_node_http_errors_total " << node_metrics.http_errors_total << '\n'
+                << "# HELP dfs_node_chunk_put_requests_total Chunk PUT requests received.\n"
+                << "# TYPE dfs_node_chunk_put_requests_total counter\n"
+                << "dfs_node_chunk_put_requests_total " << node_metrics.chunk_put_requests_total << '\n'
+                << "# HELP dfs_node_chunk_get_requests_total Chunk GET requests received.\n"
+                << "# TYPE dfs_node_chunk_get_requests_total counter\n"
+                << "dfs_node_chunk_get_requests_total " << node_metrics.chunk_get_requests_total << '\n'
+                << "# HELP dfs_node_chunk_delete_requests_total Chunk DELETE requests received.\n"
+                << "# TYPE dfs_node_chunk_delete_requests_total counter\n"
+                << "dfs_node_chunk_delete_requests_total " << node_metrics.chunk_delete_requests_total << '\n';
+        respond(client, 200, "OK", metrics.str(), "text/plain; version=0.0.4; charset=utf-8");
+        return;
+    }
     if (request.method == "GET" && request.target == "/healthz") {
         const auto state = catalog.list();
         if (state) respond(client, 200, "OK", "{\"status\":\"ok\"}\n");
         else respond(client, 503, "Service Unavailable", "{\"status\":\"unavailable\"}\n");
         return;
     }
-    constexpr std::string_view kChunkPrefix = "/v1/chunks/";
     if (!request.target.starts_with(kChunkPrefix)) {
         respond(client, 404, "Not Found", "{\"error\":\"not found\"}\n");
         return;
@@ -236,6 +277,7 @@ int run_node(const std::string& data_root, std::uint16_t port) {
         }
         timeval timeout{2, 0};
         (void)::setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        ++node_metrics.http_requests_total;
         HttpRequest request;
         if (read_request(client, request)) handle_request(client, request, catalog, chunks);
         else respond(client, 400, "Bad Request", "{\"error\":\"malformed request\"}\n");

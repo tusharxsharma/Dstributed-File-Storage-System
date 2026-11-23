@@ -70,9 +70,18 @@ invalid=$(request GET '/v1/chunks/../escape')
 delete=$(request DELETE /v1/chunks/lifecycle-1)
 [[ "$delete" == *"200 OK"* ]] || { echo "chunk DELETE failed: $delete" >&2; exit 1; }
 
+metrics=$(request GET /metrics)
+[[ "$metrics" == *"200 OK"* && "$metrics" == *"dfs_node_chunk_put_requests_total 1"* && \
+   "$metrics" == *"dfs_node_chunk_get_requests_total 3"* && \
+   "$metrics" == *"dfs_node_chunk_delete_requests_total 1"* && \
+   "$metrics" == *"dfs_node_http_errors_total 2"* ]] || {
+    echo "node metrics counters were unexpected: $metrics" >&2
+    exit 1
+}
+
 kill -TERM "$NODE_PID"
 wait "$NODE_PID"
 NODE_PID=
 grep -q 'node stopped' "$LOG_FILE" || { echo "node did not log graceful shutdown" >&2; exit 1; }
 
-echo "node API lifecycle passed"
+echo "node API, Prometheus metrics and lifecycle passed"
