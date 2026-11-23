@@ -33,7 +33,7 @@ ctest --test-dir build --output-on-failure
 
 GoogleTest is fetched by CMake when `BUILD_TESTING` is enabled. The first configure requires network access; use `-DBUILD_TESTING=OFF` for an offline build configuration.
 
-The build creates `dfsctl`, a local catalog CLI. Its commands and storage behavior are documented in [docs/API.md](docs/API.md). Daily study notes are under [docs/learning](docs/learning/).
+The build creates `dfsctl`, a local catalog CLI. Its commands and storage behavior are documented in [docs/API.md](docs/API.md). Use the [learning notes study guide](docs/learning/README.md) to follow the dated project notes in order.
 
 On UNIX builds, CMake also creates `dfsnode`, a loopback-only process for health and bounded chunk operations. See the [API guide](docs/API.md) before running it.
 

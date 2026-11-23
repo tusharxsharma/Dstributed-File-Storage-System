@@ -307,6 +307,6 @@ Day 7: define and test same-chunk and same-manifest concurrency semantics, start
 - `git diff --check` passed and a repository-wide relative Markdown link check found no broken links.
 
 ### Remaining
-- Finish the requirement-by-requirement HLD/LLD and setup audit; the local code/test/benchmark evidence is current, but the repository still needs remote CI on the final publication candidate.
+- HLD/LLD, API, setup instructions and all dated learning notes have been reviewed; the study guide now explains milestone numbering and points to current-state sources.
 - No existing project reminder record was found in the available local Codex automation folders or Windows scheduled tasks. The automation listing capability is not available in this session, so no existing scheduler record could be edited or verified.
-- Keep publication gated on final verification and the user's authorization; do not mark the goal complete before that gate is resolved.
+- Remote GitHub Actions has not run on the 11 local commits because they have not been published. Publication remains gated on final verification and the user's explicit authorization.
