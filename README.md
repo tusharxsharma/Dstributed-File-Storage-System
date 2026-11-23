@@ -4,7 +4,7 @@ A C++20 learning project that grows from a reliable single-node chunk store into
 
 ## Project status
 
-**Current status — verified through repository Day 8 locally; remote CI is pending.** The repository has a tested C++20 chunk store, bounded-memory transfer path, persistent/checksummed manifests, POSIX manifest publication durability steps, conservative stale-temp recovery, deterministic fault-injection tests, same-process path serialization, and a local catalog/CLI with resumable deletion cleanup. All 50 CTest tests passed in an Ubuntu 24.04 Docker container with AddressSanitizer and UndefinedBehaviorSanitizer enabled. Multi-node service, RPC, replication, repair, and operations features remain planned and are not implemented yet.
+**Current status — local catalog/CLI and loopback node chunk API; remote CI is pending.** The repository has a tested C++20 chunk store, bounded-memory transfer path, persistent/checksummed manifests, POSIX manifest publication durability steps, conservative stale-temp recovery, deterministic fault-injection tests, same-process path serialization, a local catalog/CLI with resumable deletion cleanup, and a POSIX `dfsnode` process with health and bounded chunk routes. All 51 CTest tests passed in an Ubuntu 24.04 Docker container with AddressSanitizer and UndefinedBehaviorSanitizer enabled. File-level remote API, authentication, multi-node placement, replication, repair, and operations features remain planned and are not implemented yet.
 
 ## Planned capabilities
 
@@ -34,6 +34,8 @@ ctest --test-dir build --output-on-failure
 GoogleTest is fetched by CMake when `BUILD_TESTING` is enabled. The first configure requires network access; use `-DBUILD_TESTING=OFF` for an offline build configuration.
 
 The build creates `dfsctl`, a local catalog CLI. Its commands and storage behavior are documented in [docs/API.md](docs/API.md).
+
+On UNIX builds, CMake also creates `dfsnode`, a loopback-only process for health and bounded chunk operations. See the [API guide](docs/API.md) before running it.
 
 ### Build and test with Docker
 

@@ -2,7 +2,29 @@
 
 ## Delivery schedule status (November 23, 2026)
 
-The ten-session delivery plan treats repository milestones 1–6 as work completed in delivery sessions 1–4, matching the user's schedule count while preserving the dated engineering history below. Four delivery sessions remain through the November 29, 2026 goal. Repository milestone Day 7 (local concurrency) and Day 8 (catalog/CLI) are verified locally. Do not renumber or rewrite the earlier dated notes to force the two numbering systems to match.
+The ten-session delivery plan treats repository milestones 1–6 as work completed in delivery sessions 1–4, matching the user's schedule count while preserving the dated engineering history below. Three delivery sessions remain through the November 29, 2026 goal. Repository milestones Day 7 (local concurrency), Day 8 (catalog/CLI), and Day 9 (node process/chunk API) are verified locally. Do not renumber or rewrite the earlier dated notes to force the two numbering systems to match.
+
+## 2026-11-23 — Repository Day 9: node process and bounded chunk API
+
+### Implemented for review
+- Added UNIX-only `dfsnode`, a standalone process that owns a `FileCatalog` and `ChunkStore`, with a minimal HTTP endpoint bound to loopback.
+- `GET /healthz` returns 200 when catalog listing succeeds and 503 when it fails. `PUT/GET/DELETE /v1/chunks/<id>` provide bounded chunk operations; GET verifies the stored checksum. Unknown paths return 404.
+- Request headers are limited to 8 KiB, chunk bodies to 4 MiB, and socket reads have a two-second timeout.
+- SIGINT and SIGTERM close the listening socket and stop the accept loop cleanly. The default port is 8081; an optional numeric port can be supplied.
+- Added an automated node integration test for health, chunk write/read/delete, missing chunks, invalid IDs, and graceful shutdown. Updated API/HLD/LLD documentation with the actual protocol and its limits.
+
+### Verification
+- Ran `scripts/test-container.ps1` with ASan/UBSan. The complete suite passed **51/51** tests in **4.36 seconds**, including the CLI lifecycle and automated node API lifecycle.
+- Separately exercised the running container: chunk PUT returned 201, GET returned the original bytes with 200, DELETE returned 200, and SIGTERM produced the graceful shutdown log.
+- A host-published port did not respond because the service intentionally binds to container loopback; the direct in-container health probe worked. Remote CI remains pending.
+
+### Known limits
+- The HTTP chunk API is UNIX-only and handles requests sequentially. It has no authentication or TLS.
+- Because the process binds to `127.0.0.1`, remote nodes cannot connect unless a future configurable bind address and security policy are added. Keep this default for local-only use.
+- Health confirms metadata listing only. It does not establish disk capacity, node membership, replication health, or a distributed file catalog.
+
+### Next milestone
+Add a small node-to-node data API and deterministic placement only if the protocol, validation and runtime checks can stay within the remaining three delivery sessions.
 
 ## 2026-11-23 — Repository Day 8: persistent local catalog and CLI (local verification passed)
 

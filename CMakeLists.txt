@@ -33,6 +33,11 @@ target_link_libraries(dfs_core PUBLIC OpenSSL::Crypto Threads::Threads)
 add_executable(dfsctl src/cli/main.cpp)
 target_link_libraries(dfsctl PRIVATE dfs_core)
 
+if(UNIX)
+    add_executable(dfsnode src/node/main.cpp)
+    target_link_libraries(dfsnode PRIVATE dfs_core)
+endif()
+
 if(DFS_ENABLE_WARNINGS)
     if(MSVC)
         target_compile_options(dfs_core PRIVATE /W4 /permissive-)
@@ -74,4 +79,13 @@ if(BUILD_TESTING)
             -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli-smoke
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/cli_lifecycle.cmake
     )
+    if(UNIX)
+        find_program(DFS_BASH_PROGRAM bash REQUIRED)
+        add_test(
+            NAME dfsnode_api_lifecycle
+            COMMAND ${DFS_BASH_PROGRAM}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/node_api_lifecycle.sh
+                $<TARGET_FILE:dfsnode>
+        )
+    endif()
 endif()

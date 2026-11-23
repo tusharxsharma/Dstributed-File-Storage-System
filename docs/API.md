@@ -45,3 +45,22 @@ An upload that fails before manifest publication may leave chunks that no manife
 ## C++ API
 
 `dfs::FileCatalog` exposes equivalent `upload`, `list`, `inspect`, `download`, and `remove_file` methods returning `Result<T>`. It holds no open database connection or process-wide service state. See [LLD.md](LLD.md) for lock order, storage layout, and failure boundaries.
+
+## Node API (UNIX)
+
+`dfsnode` is a separate, loopback-only process with a health route and a bounded chunk API. It is built on UNIX platforms; run it from the repository root after building:
+
+```bash
+./build/dfsnode ./node-data 8081
+curl --fail http://127.0.0.1:8081/healthz
+```
+
+The port defaults to `8081`. `GET /healthz` returns HTTP 200 with `{"status":"ok"}` when catalog listing succeeds, or 503 when it fails. Chunk requests are:
+
+```text
+PUT    /v1/chunks/<chunk-id>     Content-Length: <0..4 MiB>, raw bytes
+GET    /v1/chunks/<chunk-id>     raw bytes with verified chunk checksum
+DELETE /v1/chunks/<chunk-id>     idempotent removal
+```
+
+PUT returns 201, GET returns 200 or 404, DELETE returns 200, invalid IDs return 400, oversized/malformed requests are rejected, and unknown routes return 404. Each connection handles one request and closes; the server is sequential, with an 8 KiB header limit and a two-second socket read timeout. Chunk bytes are verified by `ChunkStore` on GET. The endpoint binds only to `127.0.0.1`; it is intended for local checks and container probes, not remote clients. There is no authentication or TLS. Press Ctrl+C or send SIGTERM for graceful shutdown. This is a single-node chunk interface, not a distributed file API; catalog metadata, placement, replication and cross-process coordination are not provided by these endpoints.

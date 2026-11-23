@@ -89,3 +89,7 @@ This policy defines same-process behavior: same-chunk writes are serialized and 
 `FileCatalog` composes file transfer with chunk and manifest storage. The data root has `chunks/` and `manifests/`; valid manifest files are the discoverable entries. `dfsctl` now supports upload, list, inspect, download, and delete. Catalog operations for one normalized root serialize within the process and acquire the root lock before storage path locks.
 
 Delete first renames the manifest to a `.deleting` tombstone, then removes referenced chunks, then removes the tombstone. A repeated delete resumes cleanup. This improves retryability but is not a transaction with rollback: metadata becomes hidden before all chunk deletion completes. Failed uploads may likewise leave unreferenced chunks. Cross-process coordination and orphan collection are not implemented. The command-line tool remains a local single-node interface; node service, RPC, placement, replication, and repair are still planned.
+
+## Day 9: local node process and chunk API
+
+The UNIX `dfsnode` executable owns a `FileCatalog` and `ChunkStore`, listening on `127.0.0.1` for `/healthz` and `PUT/GET/DELETE /v1/chunks/<id>`. Chunk bodies are bounded to 4 MiB, headers to 8 KiB, and GET validates the stored checksum. It exits its accept loop on SIGINT/SIGTERM. The server is sequential and local-only; there is no authentication/TLS, remote file catalog, placement, replication, or cross-process coordination. A distributed file API, readiness/draining policy, and node identity remain future design work.

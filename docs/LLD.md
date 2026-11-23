@@ -14,6 +14,7 @@
 | `ManifestStore` | Encode, validate, durably publish and load file manifests | `src/core/manifest_store.cpp` |
 | `FileCatalog` | Persistent local upload/list/inspect/download/delete workflow | `src/core/file_catalog.cpp` |
 | `dfsctl` | CLI front-end for local catalog operations | `src/cli/main.cpp` |
+| `dfsnode` | POSIX loopback HTTP process; catalog health plus bounded chunk PUT/GET/DELETE | `src/node/main.cpp` |
 | Path mutex helper | Provide fixed-size process-wide path stripes | `include/dfs/storage/detail/path_mutex.hpp` (Day 7, locally verified) |
 | `Result<T>` | Return success values or explicit error strings | `include/dfs/common/result.hpp` |
 
@@ -99,19 +100,19 @@ On POSIX: validate and encode in memory; acquire the path stripe; create a uniqu
 - List scans regular `.manifest` files, validates each record and filename/ID match, ignores tombstones and sorts by ID.
 - Delete renames the manifest to `<id>.manifest.deleting` before removing chunks. A retry resumes cleanup using the tombstone. Missing-file delete is idempotent. The metadata file is hidden immediately, while chunk cleanup may be incomplete until retry succeeds.
 - This lock is process-local. Separate processes using the same data root are unsupported concurrently.
+- `dfsnode` is built on UNIX platforms, binds to `127.0.0.1`, and handles one HTTP request at a time. It limits headers to 8 KiB, chunk bodies to 4 MiB, and socket reads to two seconds. `/healthz` checks catalog listing; `PUT/GET/DELETE /v1/chunks/<id>` use ChunkStore, whose GET verifies stored checksums. SIGINT/SIGTERM close the listener and stop the loop. There is no remote manifest/catalog API, authentication, TLS, cross-process locking, or replication.
 
 ## Target modules (planned)
 
 | Module | Planned responsibility |
 |---|---|
-| Storage-node service | Host the local store behind a bounded network API with explicit health/readiness and shutdown behavior |
-| Node process | Parse config, own local chunk root and node ID, expose health/readiness, stop accepting work before graceful shutdown |
+| Storage-node file service | Extend the current chunk API with a bounded logical-file API and readiness/draining states |
 | Node RPC | Store/read/check chunk requests with bounded message size, deadlines, and explicit error mapping |
 | Placement policy | Deterministically select distinct healthy nodes from a stable node set, with a small configured replication factor |
 | Repair worker | Detect unavailable/corrupt replicas, enqueue bounded retries, restore replication only after checksum verification |
 | Distributed client commands | Add remote upload, list, inspect, download, delete, and health commands after the service/API contract is implemented |
 
-These modules are not present in the current build. Protocol, placement, metadata commit, retry, and delete semantics must be written down and tested before describing the system as distributed.
+The local chunk process is present, but the file-service and distributed modules are not. Protocol, placement, metadata commit, retry, and delete semantics must be written down and tested before describing the system as distributed.
 
 ## Test map
 
@@ -123,6 +124,7 @@ These modules are not present in the current build. Protocol, placement, metadat
 | `tests/unit/manifest_store_test.cpp` | Format validation, durability/fault injection, recovery, concurrent saves and overlapping reads |
 | `tests/unit/file_catalog_test.cpp` | Catalog persistence, ordering, ID validation, delete and tombstone recovery |
 | `tests/integration/cli_lifecycle.cmake` | End-to-end CLI upload/list/inspect/download/checksum/delete flow |
+| `tests/integration/node_api_lifecycle.sh` | Node health, chunk PUT/GET/DELETE, invalid-ID handling and graceful shutdown |
 
 The current GitHub Actions workflow builds with CMake and runs GoogleTest under ASan/UBSan on Ubuntu. It does not yet exercise multiple processes, Windows filesystem replacement semantics, RPC, or a multi-node runtime.
 

@@ -2,7 +2,7 @@
 
 ## Purpose and scope
 
-This project is evolving into a small, interview-ready distributed file storage system. The checked-in implementation currently provides a **single-process local storage library**. This document separates what exists today from the target design so that planned behavior is not mistaken for a current guarantee.
+This project is evolving into a small, interview-ready distributed file storage system. The checked-in implementation currently provides a **single-node local storage library and CLI**, plus a separate loopback-only health and chunk API process. This document separates what exists today from the target design so that planned behavior is not mistaken for a current guarantee.
 
 ## Current system boundary (repository Day 8)
 
@@ -10,14 +10,17 @@ This project is evolving into a small, interview-ready distributed file storage 
 flowchart LR
     User[User / CLI] --> CLI[dfsctl]
     CLI --> Catalog[FileCatalog]
+    Probe[Local health probe] --> Node[dfsnode]
+    Node --> Catalog
     Catalog --> FT[FileTransfer]
     FT --> CS[ChunkStore]
     Catalog --> MS[ManifestStore]
+    Node --> CS
     CS --> Disk[(Local chunk directory)]
     MS --> Meta[(Local manifest file)]
 ```
 
-The current catalog and CLI provide persistent local upload/list/inspect/download/delete behavior. There is no HTTP or RPC server, multi-node coordinator, replication, or repair worker yet. `FileCatalog` explicitly saves manifests and uses a deletion tombstone to resume chunk cleanup after interruption.
+The current catalog and CLI provide persistent local upload/list/inspect/download/delete behavior. A separate `dfsnode` process exposes a loopback-only `/healthz` endpoint and bounded raw chunk PUT/GET/DELETE routes, and exits on SIGINT/SIGTERM. There is no file-level remote API, RPC service, multi-node coordinator, replication, or repair worker yet. `FileCatalog` explicitly saves manifests and uses a deletion tombstone to resume chunk cleanup after interruption.
 
 ## Target deployment shape
 
