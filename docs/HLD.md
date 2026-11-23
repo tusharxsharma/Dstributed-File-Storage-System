@@ -80,7 +80,7 @@ In the target design, the catalog owns logical file metadata and placement decis
 
 Use the persisted replica IDs for each chunk, or deterministic selection for a legacy v1 manifest. Try configured endpoints in order; node checksum validation and whole-file validation precede output publication. The endpoint map must include every referenced node ID.
 
-For each chunk, choose a healthy replica, verify the bytes, and try another replica on a recoverable node failure. Keep ordering and whole-file checksum validation at the transfer boundary.
+For each chunk, try the recorded replicas in order (or deterministic placement for a legacy v1 manifest), verify the bytes, and continue to another recorded replica after a recoverable node failure. The read path does not run a separate health probe; the request result is the availability signal. Keep chunk ordering and whole-file checksum validation at the transfer boundary.
 
 ## Data ownership and consistency
 

@@ -2,7 +2,7 @@
 
 ## Scope
 
-`dfsctl` is a local command-line interface over `FileCatalog`. It provides upload, list, inspect, download, and delete against one data directory. It is not an HTTP server or a distributed node API yet. Files are stored under `<data-root>/chunks` and `<data-root>/manifests`.
+`dfsctl` provides a local command-line interface over `FileCatalog` for upload, list, inspect, download, and delete against one data directory. Those commands use one local store; the separate `remote-*` commands and `dfsnode` process provide the same-host multi-process replication prototype described below. Files in a local catalog are stored under `<data-root>/chunks` and `<data-root>/manifests`.
 
 The CLI returns exit code `0` for success, `1` for an operation error, and `2` for invalid command syntax. Errors are printed to standard error. The catalog persists each file manifest so a new `dfsctl` process can list and recover it.
 

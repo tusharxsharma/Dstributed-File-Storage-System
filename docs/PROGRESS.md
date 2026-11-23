@@ -292,3 +292,21 @@ Day 7: define and test same-chunk and same-manifest concurrency semantics, start
 - Complete the requirement-by-requirement HLD/LLD and setup audit, resolving any contradictory status claims.
 - Confirm the scheduled project reminder/automation if its record is accessible in the current Codex environment.
 - Run one final clean-tree build/test check after the documentation review. Remote CI and GitHub publication remain gated on final verification.
+
+
+## 2026-11-23 — Delivery Day 10 final-audit follow-up
+
+### Implemented
+- Reconciled current-state descriptions in the architecture, API and HLD documents so they distinguish the implemented same-host replicated workflow from the local-only commands and future secure cross-host design.
+- Updated the Windows Docker runners to search the standard per-user install under both `LOCALAPPDATA` and `USERPROFILE`; Codex's restricted session redirects `LOCALAPPDATA` and had caused the documented runner to miss the installed Docker CLI.
+- Repeated the Release-mode benchmark. All three 64 MiB downloads were byte-identical; results and the run-to-run variation are recorded in `docs/benchmarks/LOCAL-2026-11-23.md`.
+
+### Verification
+- Ran the documented Docker runner through Docker Desktop: Ubuntu 24.04, GCC 13.3, ASan/UBSan, **57/57** CTest tests passed in **6.13 seconds**, including the three-node distributed lifecycle.
+- Re-ran the documented Release benchmark: **334 ms / 383.00 MiB/s**, **377 ms / 339.29 MiB/s**, and **360 ms / 355.29 MiB/s**; each output matched byte-for-byte.
+- `git diff --check` passed and a repository-wide relative Markdown link check found no broken links.
+
+### Remaining
+- Finish the requirement-by-requirement HLD/LLD and setup audit; the local code/test/benchmark evidence is current, but the repository still needs remote CI on the final publication candidate.
+- No existing project reminder record was found in the available local Codex automation folders or Windows scheduled tasks. The automation listing capability is not available in this session, so no existing scheduler record could be edited or verified.
+- Keep publication gated on final verification and the user's authorization; do not mark the goal complete before that gate is resolved.

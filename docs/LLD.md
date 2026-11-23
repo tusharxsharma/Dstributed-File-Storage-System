@@ -2,7 +2,7 @@
 
 ## Status convention
 
-**Implemented** describes code present in the current worktree or repository history. **Planned** describes the target distributed system and is not an available feature yet. Repository Days 7–9 and delivery days 8–9 are locally verified; remote CI is pending.
+**Implemented** describes code present in the current worktree or repository history. **Planned** describes the target distributed system and is not an available feature yet. Repository Days 7–9 and delivery days 8–10 are locally verified; remote CI for the current local commits is pending.
 
 ## Current modules
 
