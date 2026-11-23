@@ -2,7 +2,7 @@
 
 ## Status convention
 
-**Implemented** describes code present in the current worktree or repository history. **Planned** describes the target distributed system and is not an available feature yet. The Day 7 work in the current worktree is still pending a successful build and test run.
+**Implemented** describes code present in the current worktree or repository history. **Planned** describes the target distributed system and is not an available feature yet. Repository Day 8 is locally verified; remote CI is pending.
 
 ## Current modules
 
@@ -12,7 +12,9 @@
 | `ChunkStore` | Validate chunk IDs, publish one chunk, read and verify it | `src/core/chunk_store.cpp` |
 | `FileTransfer` | Stream source files into chunks and reconstruct verified output | `src/core/file_transfer.cpp` |
 | `ManifestStore` | Encode, validate, durably publish and load file manifests | `src/core/manifest_store.cpp` |
-| Path mutex helper | Provide fixed-size process-wide path stripes | `include/dfs/storage/detail/path_mutex.hpp` (Day 7, verification pending) |
+| `FileCatalog` | Persistent local upload/list/inspect/download/delete workflow | `src/core/file_catalog.cpp` |
+| `dfsctl` | CLI front-end for local catalog operations | `src/cli/main.cpp` |
+| Path mutex helper | Provide fixed-size process-wide path stripes | `include/dfs/storage/detail/path_mutex.hpp` (Day 7, locally verified) |
 | `Result<T>` | Return success values or explicit error strings | `include/dfs/common/result.hpp` |
 
 ## File and chunk identifiers
@@ -80,7 +82,7 @@ On POSIX: validate and encode in memory; acquire the path stripe; create a uniqu
 
 `load` acquires the same path stripe as save, bounds the file size, reads exactly that many bytes, rejects a concurrent-size discrepancy, and strictly decodes/checks the manifest. Stale temp cleanup is an explicit POSIX operation scoped to the target's sibling prefix; it requires sufficient age, a valid PID/sequence name, a regular non-symlink file, and a PID that is not alive. It does not run automatically.
 
-## Day 7 concurrency policy (pending verification)
+## Day 7 concurrency policy (locally verified)
 
 - A fixed array of 257 `std::mutex` stripes is shared process-wide. An absolute lexically normalized path is hashed to one stripe.
 - Same-process operations on an identical normalized path serialize across distinct store objects. Same-chunk writes are last-successful-writer-wins. Same-manifest saves are serialized; readers using `ManifestStore::load` do not overlap same-path publication.
@@ -88,16 +90,26 @@ On POSIX: validate and encode in memory; acquire the path stripe; create a uniqu
 - The policy does not coordinate separate processes or hosts, resolve symlink aliases or case-variant Windows path spellings, make a multi-chunk upload atomic, or establish a distributed conflict rule.
 - Lock ordering is currently simple: each operation acquires at most one path stripe and does not acquire another storage path lock while holding it. Preserve this invariant if higher-level operations add locking.
 
+## Day 8 catalog operations
+
+- The data root contains `chunks/` and `manifests/`; each `<file-id>.manifest` is the discoverable catalog entry.
+- File IDs are limited to 1–100 ASCII letters, digits, `-`, and `_`. Manifest and tombstone paths reject symbolic links.
+- A process-wide 257-stripe catalog mutex keyed by normalized root serializes catalog operations across `FileCatalog` instances in one process. Lock order is catalog-root lock, then the existing per-path chunk/manifest lock. No storage path lock calls back into the catalog, preventing a lock cycle.
+- Upload rejects duplicate IDs, stores chunks, then publishes the manifest. Failure before manifest publication can leave orphan chunks; upload is not a multi-chunk transaction.
+- List scans regular `.manifest` files, validates each record and filename/ID match, ignores tombstones and sorts by ID.
+- Delete renames the manifest to `<id>.manifest.deleting` before removing chunks. A retry resumes cleanup using the tombstone. Missing-file delete is idempotent. The metadata file is hidden immediately, while chunk cleanup may be incomplete until retry succeeds.
+- This lock is process-local. Separate processes using the same data root are unsupported concurrently.
+
 ## Target modules (planned)
 
 | Module | Planned responsibility |
 |---|---|
-| File catalog | List, inspect, version, and delete logical files; commit metadata only after required chunk acknowledgements |
+| Storage-node service | Host the local store behind a bounded network API with explicit health/readiness and shutdown behavior |
 | Node process | Parse config, own local chunk root and node ID, expose health/readiness, stop accepting work before graceful shutdown |
 | Node RPC | Store/read/check chunk requests with bounded message size, deadlines, and explicit error mapping |
 | Placement policy | Deterministically select distinct healthy nodes from a stable node set, with a small configured replication factor |
 | Repair worker | Detect unavailable/corrupt replicas, enqueue bounded retries, restore replication only after checksum verification |
-| CLI | Upload, list, inspect, download, delete, and health commands over the implemented API |
+| Distributed client commands | Add remote upload, list, inspect, download, delete, and health commands after the service/API contract is implemented |
 
 These modules are not present in the current build. Protocol, placement, metadata commit, retry, and delete semantics must be written down and tested before describing the system as distributed.
 
@@ -108,7 +120,9 @@ These modules are not present in the current build. Protocol, placement, metadat
 | `tests/unit/checksum_test.cpp` | SHA-256 vectors and empty input |
 | `tests/unit/chunk_store_test.cpp` | Chunk round trip, ID/size rejection, checksum corruption, concurrent same-ID writers |
 | `tests/unit/file_transfer_test.cpp` | Streaming upload/download, file checksum, invalid/corrupt data and publication behavior |
-| `tests/unit/manifest_store_test.cpp` | Format validation, durability/fault injection, recovery, concurrent saves and overlapping reads (Day 7 pending) |
+| `tests/unit/manifest_store_test.cpp` | Format validation, durability/fault injection, recovery, concurrent saves and overlapping reads |
+| `tests/unit/file_catalog_test.cpp` | Catalog persistence, ordering, ID validation, delete and tombstone recovery |
+| `tests/integration/cli_lifecycle.cmake` | End-to-end CLI upload/list/inspect/download/checksum/delete flow |
 
 The current GitHub Actions workflow builds with CMake and runs GoogleTest under ASan/UBSan on Ubuntu. It does not yet exercise multiple processes, Windows filesystem replacement semantics, RPC, or a multi-node runtime.
 

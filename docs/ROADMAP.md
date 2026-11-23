@@ -1,6 +1,6 @@
 # 10-Day Delivery Roadmap
 
-This plan compresses the original 30-day outline into ten daily work sessions for one developer. Days 1–4 are complete. The repository's technical notes retain their original milestone numbers (Days 1–6) so the implementation history stays accurate; those six milestones fit into the first four delivery sessions. Six delivery sessions remain.
+This plan compresses the original 30-day outline into ten daily work sessions for one developer. Delivery days 1–4 cover repository milestones 1–6. Delivery day 5 (repository Day 7) and delivery day 6 (repository Day 8) are verified locally; four delivery sessions remain through the November 29 goal. The repository's dated technical notes retain their original milestone numbers.
 
 The scheduled project goal is November 29, 2026. Each session must finish a coherent, tested increment and update the learning notes. Keep the design as one practical system with clear process boundaries; do not add microservices or Kubernetes.
 
@@ -11,7 +11,7 @@ The scheduled project goal is November 29, 2026. Each session must finish a cohe
 | 3 | Complete | Local durability | Unique temp file, file sync, atomic rename and directory sync on POSIX (milestone 4) |
 | 4 | Complete | Recovery and fault injection | Conservative stale-temp cleanup and deterministic publication failure tests (milestones 5–6) |
 | 5 | Verified locally; remote CI pending | Local concurrency | Define same-chunk and same-manifest writer policy; test concurrent operations across store instances |
-| 6 | Planned | Metadata and user interface | Complete metadata model and a small usable CLI/API for upload, list/inspect, download and delete; document lifecycle and consistency limits |
+| 6 | Verified locally; remote CI pending | Metadata and user interface | Persistent local catalog plus CLI for upload, list/inspect, download and delete; document lifecycle and consistency limits |
 | 7 | Planned | Storage-node process | Turn the local store into a node process with configuration, health reporting and graceful shutdown |
 | 8 | Planned | RPC and placement | Add a small gRPC/Protobuf boundary where dependencies are available; implement deterministic placement and a modest replication factor |
 | 9 | Planned | Failure handling | Node health transitions, fault simulation, bounded repair work, idempotency and backpressure |
@@ -19,7 +19,7 @@ The scheduled project goal is November 29, 2026. Each session must finish a cohe
 
 ## Current repository state
 
-Repository milestones 1–6 are implemented and recorded in `docs/PROGRESS.md` and `docs/learning/DAY-01.md` through `DAY-06.md`. The Day 6 GitHub Actions run passed 40/40 tests with AddressSanitizer and UndefinedBehaviorSanitizer. Day 7 adds bounded process-local locking for chunk and manifest paths; the complete 43-test suite now passes in an Ubuntu 24.04 Docker build with AddressSanitizer and UndefinedBehaviorSanitizer. Remote CI is pending.
+Repository milestones 1–6 are implemented and recorded in `docs/PROGRESS.md` and `docs/learning/DAY-01.md` through `DAY-06.md`. Day 7 adds bounded process-local locking; Day 8 adds the persistent local catalog and CLI. The complete 50-test suite, including a CLI lifecycle test, passes in an Ubuntu 24.04 Docker build with AddressSanitizer and UndefinedBehaviorSanitizer. Remote CI for Days 7–8 is pending.
 
 ## Scope and completion checks
 

@@ -4,18 +4,20 @@
 
 This project is evolving into a small, interview-ready distributed file storage system. The checked-in implementation currently provides a **single-process local storage library**. This document separates what exists today from the target design so that planned behavior is not mistaken for a current guarantee.
 
-## Current system boundary
+## Current system boundary (repository Day 8)
 
 ```mermaid
 flowchart LR
-    User[Caller / test] --> FT[FileTransfer library]
+    User[User / CLI] --> CLI[dfsctl]
+    CLI --> Catalog[FileCatalog]
+    Catalog --> FT[FileTransfer]
     FT --> CS[ChunkStore]
-    FT --> MS[ManifestStore, called explicitly]
+    Catalog --> MS[ManifestStore]
     CS --> Disk[(Local chunk directory)]
     MS --> Meta[(Local manifest file)]
 ```
 
-There is no HTTP or RPC server, CLI, multi-node coordinator, durable catalog, replication, or repair worker yet. `FileTransfer::upload` returns a manifest in memory; callers must persist it with `ManifestStore` if they need to recover the mapping after restart.
+The current catalog and CLI provide persistent local upload/list/inspect/download/delete behavior. There is no HTTP or RPC server, multi-node coordinator, replication, or repair worker yet. `FileCatalog` explicitly saves manifests and uses a deletion tombstone to resume chunk cleanup after interruption.
 
 ## Target deployment shape
 
@@ -39,13 +41,13 @@ The catalog owns logical file metadata and placement decisions. Each storage nod
 
 ## Main flows
 
-### Upload (current local path)
+### Upload (current local catalog path)
 
-1. Validate a safe file ID and open the source.
-2. Read at most one 4 MiB buffer at a time.
+1. `dfsctl` validates the command shape; `FileCatalog` validates the safe file ID, rejects duplicates, and serializes operations sharing this root in the process.
+2. `FileTransfer` reads at most one 4 MiB buffer at a time.
 3. Derive a deterministic chunk ID from file ID and sequence; calculate per-chunk and whole-file SHA-256.
-4. Write each chunk through a temporary sibling and rename it into place.
-5. Return the ordered manifest. Persist it explicitly with `ManifestStore` when restart recovery is needed.
+4. `ChunkStore` writes each chunk through a temporary sibling and rename.
+5. `FileCatalog` persists the returned ordered manifest with `ManifestStore`; listing and inspection therefore survive process restarts.
 
 ### Upload (target distributed path)
 
@@ -56,9 +58,15 @@ The catalog owns logical file metadata and placement decisions. Each storage nod
 
 ### Download (current local path)
 
-1. Load and validate the manifest.
+1. `FileCatalog` loads and validates the manifest.
 2. Read chunks in sequence and verify chunk IDs, lengths, per-chunk digest, and whole-file digest.
 3. Write to a temporary destination and rename only after complete verification.
+
+### Delete (current local path)
+
+1. Rename the manifest to a `.deleting` tombstone so list/inspect/download no longer discover the file.
+2. Remove each referenced chunk; remove the tombstone only after cleanup succeeds.
+3. A retry resumes from an existing tombstone. Calls are serialized within one process, not across processes.
 
 ### Download (target distributed path)
 
@@ -69,8 +77,10 @@ For each chunk, choose a healthy replica, verify the bytes, and try another repl
 - Chunk bytes are owned by storage nodes; logical file names, versions, ordered chunk references, placement, and replica state belong to the metadata catalog.
 - A chunk digest detects accidental corruption; it does not authenticate a writer.
 - The current process-local striped mutex serializes operations for the same path only inside one process. It is not a distributed lock.
+- FileCatalog also serializes catalog operations for one normalized root in this process; another process can still race the same data directory.
 - The current local chunk publication uses rename but does not fsync the chunk or directory. Manifest save requests POSIX file and directory sync in a defined order. Neither is a universal hardware-level power-loss promise.
 - The current upload has no transaction spanning all chunks and manifest publication. A failed upload may leave unreferenced chunk files.
+- Delete hides metadata before chunk cleanup. If interrupted, retrying delete resumes from the tombstone; there is no orphan-chunk collector yet.
 - Target consistency, versioning, idempotency, replication factor, and failure recovery remain open until implemented and exercised by tests.
 
 ## Availability and failure model

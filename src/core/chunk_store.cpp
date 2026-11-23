@@ -131,4 +131,18 @@ Result<std::vector<std::byte>> ChunkStore::get(const std::string& chunk_id) cons
     }
 }
 
+Result<void> ChunkStore::remove(const std::string& chunk_id) const {
+    const auto destination = path_for(chunk_id);
+    if (!destination) return Result<void>::failure(destination.error());
+    std::lock_guard lock(detail::path_mutex(destination.value()));
+    try {
+        std::error_code error;
+        (void)std::filesystem::remove(destination.value(), error);
+        if (error) return Result<void>::failure("unable to remove chunk: " + error.message());
+        return Result<void>::success();
+    } catch (const std::exception& error) {
+        return Result<void>::failure(error.what());
+    }
+}
+
 } // namespace dfs

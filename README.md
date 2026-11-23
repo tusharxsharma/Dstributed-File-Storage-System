@@ -4,13 +4,13 @@ A C++20 learning project that grows from a reliable single-node chunk store into
 
 ## Project status
 
-**Current status — verified through repository Day 7 locally; remote CI is pending.** The repository has a tested C++20 chunk store, bounded-memory transfer path, persistent/checksummed manifests, POSIX manifest publication durability steps, conservative stale-temp recovery, deterministic fault-injection tests, and same-process path serialization. The full 43-test suite passed in an Ubuntu 24.04 Docker container with AddressSanitizer and UndefinedBehaviorSanitizer enabled. Multi-node service, RPC, replication, repair, and operations features remain planned and are not implemented yet.
+**Current status — verified through repository Day 8 locally; remote CI is pending.** The repository has a tested C++20 chunk store, bounded-memory transfer path, persistent/checksummed manifests, POSIX manifest publication durability steps, conservative stale-temp recovery, deterministic fault-injection tests, same-process path serialization, and a local catalog/CLI with resumable deletion cleanup. All 50 CTest tests passed in an Ubuntu 24.04 Docker container with AddressSanitizer and UndefinedBehaviorSanitizer enabled. Multi-node service, RPC, replication, repair, and operations features remain planned and are not implemented yet.
 
 ## Planned capabilities
 
 - Stream files into bounded-size chunks rather than loading entire files into memory.
 - Verify chunk integrity with SHA-256 checksums.
-- Expose a storage-node service and metadata model.
+- Provide a persistent local file catalog and CLI; add the storage-node service and distributed metadata model in later milestones.
 - Replicate chunks across independent nodes and recover after node failures.
 - Add gRPC communication, metadata persistence, background repair, and observability.
 
@@ -32,6 +32,8 @@ ctest --test-dir build --output-on-failure
 ```
 
 GoogleTest is fetched by CMake when `BUILD_TESTING` is enabled. The first configure requires network access; use `-DBUILD_TESTING=OFF` for an offline build configuration.
+
+The build creates `dfsctl`, a local catalog CLI. Its commands and storage behavior are documented in [docs/API.md](docs/API.md).
 
 ### Build and test with Docker
 
@@ -59,4 +61,4 @@ docs/              Architecture, decisions, and roadmap
 3. Make failures observable and test recovery through fault injection.
 4. Do not claim distributed guarantees until replication, recovery, and consistency behaviour are implemented and tested.
 
-See the [high-level design](docs/HLD.md), [low-level design](docs/LLD.md), [delivery roadmap](docs/ROADMAP.md), [architecture notes](docs/ARCHITECTURE.md), and dated [learning notes](docs/learning/).
+See the [CLI/API guide](docs/API.md), [high-level design](docs/HLD.md), [low-level design](docs/LLD.md), [delivery roadmap](docs/ROADMAP.md), [architecture notes](docs/ARCHITECTURE.md), and dated [learning notes](docs/learning/).

@@ -2,7 +2,32 @@
 
 ## Delivery schedule status (November 23, 2026)
 
-The ten-session delivery plan treats repository milestones 1–6 as work completed in delivery sessions 1–4, matching the user's schedule count while preserving the dated engineering history below. Six delivery sessions remain through the November 29, 2026 goal. The current branch is entering repository milestone Day 7 (local concurrency). Do not renumber or rewrite the earlier dated notes to force the two numbering systems to match.
+The ten-session delivery plan treats repository milestones 1–6 as work completed in delivery sessions 1–4, matching the user's schedule count while preserving the dated engineering history below. Four delivery sessions remain through the November 29, 2026 goal. Repository milestone Day 7 (local concurrency) and Day 8 (catalog/CLI) are verified locally. Do not renumber or rewrite the earlier dated notes to force the two numbering systems to match.
+
+## 2026-11-23 — Repository Day 8: persistent local catalog and CLI (local verification passed)
+
+### Implemented for review
+- Added `FileCatalog` to persist discoverable file metadata under `manifests/` and payload chunks under `chunks/`.
+- Added `dfsctl` commands for upload, list, inspect, download and delete, with stable list ordering, safe file IDs and documented exit codes.
+- Added process-local catalog-root serialization across instances. Operations take the catalog-root lock before per-path storage locks; no reverse lock path exists.
+- Added resumable deletion: hide the manifest with an atomic rename to a `.deleting` tombstone, clean referenced chunks, then remove the tombstone. Retrying delete continues cleanup after interruption.
+- Added unit coverage for persistence across instances, sorted listing, duplicate/unsafe IDs, deletion, and recovery from a tombstone. Added a CTest CLI lifecycle that uploads, inspects, downloads, checksum-compares, deletes and checks an empty catalog.
+- Updated API, HLD, LLD and README documentation. The docs distinguish local single-process capabilities from planned distributed service behavior.
+
+### Verification
+- Ran `scripts/test-container.ps1` in the pinned Ubuntu 24.04 Docker image with AddressSanitizer and UndefinedBehaviorSanitizer.
+- Configure and build passed; CTest passed **50/50** tests in **4.33 seconds**, including the CLI lifecycle test.
+- The first run caught missing-path handling in `symlink_status`; corrected it and reran the complete suite successfully.
+- GitHub Actions for this local commit is pending. This milestone is locally verified, not remotely verified.
+
+### Known limits
+- Catalog serialization is process-local; simultaneous access from separate processes is unsupported.
+- Failed uploads can leave orphan chunks; automatic orphan collection and a transaction spanning all chunks plus manifest publication are not implemented.
+- Interrupted deletes leave a tombstone until delete is retried successfully.
+- This is still a local storage system. Network service, node placement, replication and repair remain future milestones.
+
+### Next milestone
+Repository Day 9: define a modest storage-node process and health/readiness behavior, building only on the local catalog contracts that can be exercised in the remaining schedule.
 
 ## 2026-11-23 — Repository Day 7: same-process path concurrency (local verification passed)
 

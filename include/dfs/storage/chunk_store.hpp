@@ -29,6 +29,9 @@ public:
     // Reads a chunk and verifies its SHA-256 digest before returning it.
     [[nodiscard]] Result<std::vector<std::byte>> get(const std::string& chunk_id) const;
 
+    // Removes one chunk. Removing a missing chunk is an idempotent success.
+    [[nodiscard]] Result<void> remove(const std::string& chunk_id) const;
+
     [[nodiscard]] const std::filesystem::path& root() const noexcept { return root_; }
 
 private:

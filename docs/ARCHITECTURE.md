@@ -1,6 +1,6 @@
 # Architecture
 
-## Current milestone: single-node chunk store, file transfer and manifest persistence
+## Current milestone: local catalog and CLI over the single-node store
 
 The local storage layer isolates chunk persistence behind ChunkStore. Each chunk is limited to 4 MiB, written to a temporary file, and renamed into place. The record contains a format marker, a SHA-256 digest, and the payload. Chunk IDs are restricted to safe filename characters.
 
@@ -83,3 +83,9 @@ ManifestStore now accepts an injected operations object for temporary-file creat
 ChunkStore reads and writes to the same normalized destination path are serialized by a bounded process-wide striped mutex table. ManifestStore save, load and stale-temp cleanup use the same path-lock helper. The table has a fixed number of stripes, so lock memory does not grow with the number of chunk IDs; unrelated paths can occasionally share a stripe and wait briefly. Locking by path rather than by object means two store instances in the same process coordinate when given equivalent paths.
 
 This policy defines same-process behavior: same-chunk writes are serialized and therefore last-writer-wins, same-manifest saves are serialized, and a read in this process does not overlap a write to the same path. It does not prevent another process or host from writing the same files. A striped lock also is not a transaction across all chunks in a file upload; concurrent uploads using the same file ID can interleave chunk publications. Higher-level upload transactions and cross-process locking remain future work.
+
+## Day 8: persistent local catalog and CLI
+
+`FileCatalog` composes file transfer with chunk and manifest storage. The data root has `chunks/` and `manifests/`; valid manifest files are the discoverable entries. `dfsctl` now supports upload, list, inspect, download, and delete. Catalog operations for one normalized root serialize within the process and acquire the root lock before storage path locks.
+
+Delete first renames the manifest to a `.deleting` tombstone, then removes referenced chunks, then removes the tombstone. A repeated delete resumes cleanup. This improves retryability but is not a transaction with rollback: metadata becomes hidden before all chunk deletion completes. Failed uploads may likewise leave unreferenced chunks. Cross-process coordination and orphan collection are not implemented. The command-line tool remains a local single-node interface; node service, RPC, placement, replication, and repair are still planned.

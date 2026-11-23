@@ -22,12 +22,16 @@ find_package(Threads REQUIRED)
 
 add_library(dfs_core
     src/core/chunk_store.cpp
+    src/core/file_catalog.cpp
     src/core/file_transfer.cpp
     src/core/manifest_store.cpp
     src/common/checksum.cpp
 )
 target_include_directories(dfs_core PUBLIC include)
 target_link_libraries(dfs_core PUBLIC OpenSSL::Crypto Threads::Threads)
+
+add_executable(dfsctl src/cli/main.cpp)
+target_link_libraries(dfsctl PRIVATE dfs_core)
 
 if(DFS_ENABLE_WARNINGS)
     if(MSVC)
@@ -55,10 +59,19 @@ if(BUILD_TESTING)
     add_executable(dfs_tests
         tests/unit/checksum_test.cpp
         tests/unit/chunk_store_test.cpp
+        tests/unit/file_catalog_test.cpp
         tests/unit/file_transfer_test.cpp
         tests/unit/manifest_store_test.cpp
     )
     target_link_libraries(dfs_tests PRIVATE dfs_core GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(dfs_tests)
+
+    add_test(
+        NAME dfsctl_cli_lifecycle
+        COMMAND ${CMAKE_COMMAND}
+            -DDFSCTL=$<TARGET_FILE:dfsctl>
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli-smoke
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/cli_lifecycle.cmake
+    )
 endif()
