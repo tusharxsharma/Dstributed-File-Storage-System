@@ -31,7 +31,7 @@ namespace {
 constexpr std::array<std::byte, 8> kMagic{
     std::byte{'D'}, std::byte{'F'}, std::byte{'S'}, std::byte{'M'},
     std::byte{'A'}, std::byte{'N'}, std::byte{'0'}, std::byte{'1'}};
-constexpr std::uint16_t kFormatVersion = 1U;
+constexpr std::uint16_t kFormatVersion = 2U;
 constexpr std::size_t kDigestHexSize = 64U;
 constexpr std::size_t kTrailerSize = kDigestHexSize;
 constexpr std::size_t kMinimumEncodedSize =
@@ -86,6 +86,16 @@ Result<void> validate_manifest(const FileManifest& manifest) {
             return Result<void>::failure("manifest contains an invalid chunk size");
         if (!valid_digest(chunk.sha256))
             return Result<void>::failure("manifest contains an invalid chunk checksum");
+        if (chunk.replica_node_ids.size() > kMaxReplicaNodeCount)
+            return Result<void>::failure("manifest contains too many replica node ids");
+        for (std::size_t replica = 0; replica < chunk.replica_node_ids.size(); ++replica) {
+            const auto& node_id = chunk.replica_node_ids[replica];
+            if (!valid_id(node_id, 100U))
+                return Result<void>::failure("manifest contains an invalid replica node id");
+            for (std::size_t earlier = 0; earlier < replica; ++earlier)
+                if (chunk.replica_node_ids[earlier] == node_id)
+                    return Result<void>::failure("manifest contains duplicate replica node ids");
+        }
         if (total > std::numeric_limits<std::uint64_t>::max() - chunk.size_bytes)
             return Result<void>::failure("manifest file size overflows uint64");
         total += chunk.size_bytes;
@@ -110,7 +120,8 @@ Result<std::vector<std::byte>> encode_manifest(const FileManifest& manifest) {
 
     std::size_t encoded_size = kMinimumEncodedSize + manifest.file_id.size() - 1U;
     for (const auto& chunk : manifest.chunks) {
-        const std::size_t record_size = 8U + 2U + chunk.chunk_id.size() + 8U + kDigestHexSize;
+        std::size_t record_size = 8U + 2U + chunk.chunk_id.size() + 8U + kDigestHexSize + 2U;
+        for (const auto& node_id : chunk.replica_node_ids) record_size += 2U + node_id.size();
         if (record_size > kMaxManifestFileSizeBytes ||
             encoded_size > kMaxManifestFileSizeBytes - record_size)
             return Result<std::vector<std::byte>>::failure(
@@ -135,6 +146,11 @@ Result<std::vector<std::byte>> encode_manifest(const FileManifest& manifest) {
         append_string(encoded, chunk.chunk_id);
         append_integer(encoded, chunk.size_bytes, 8U);
         append_string(encoded, chunk.sha256);
+        append_integer(encoded, chunk.replica_node_ids.size(), 2U);
+        for (const auto& node_id : chunk.replica_node_ids) {
+            append_integer(encoded, node_id.size(), 2U);
+            append_string(encoded, node_id);
+        }
     }
 
     append_string(encoded, Checksum::sha256(
@@ -189,7 +205,7 @@ Result<FileManifest> decode_manifest(std::span<const std::byte> encoded) {
         !reader.read_integer(total_size, 8U) || !reader.read_integer(chunk_count, 4U) ||
         !reader.read_integer(file_id_size, 2U))
         return Result<FileManifest>::failure("manifest header is truncated");
-    if (version != kFormatVersion)
+    if (version != 1U && version != kFormatVersion)
         return Result<FileManifest>::failure("unsupported manifest format version");
     if (flags != 0U)
         return Result<FileManifest>::failure("manifest contains unsupported flags");
@@ -209,7 +225,9 @@ Result<FileManifest> decode_manifest(std::span<const std::byte> encoded) {
         !reader.read_string(kDigestHexSize, manifest.sha256))
         return Result<FileManifest>::failure("manifest file metadata is truncated");
 
-    constexpr std::size_t kMinimumChunkRecordSize = 8U + 2U + 1U + 8U + kDigestHexSize;
+    const std::size_t minimum_chunk_record_size = 8U + 2U + 1U + 8U + kDigestHexSize +
+        (version >= 2U ? 2U : 0U);
+    const std::size_t kMinimumChunkRecordSize = minimum_chunk_record_size;
     if (chunk_count > reader.remaining() / kMinimumChunkRecordSize)
         return Result<FileManifest>::failure(
             "manifest chunk count exceeds the remaining record data");
@@ -227,6 +245,20 @@ Result<FileManifest> decode_manifest(std::span<const std::byte> encoded) {
             !reader.read_integer(chunk.size_bytes, 8U) ||
             !reader.read_string(kDigestHexSize, chunk.sha256))
             return Result<FileManifest>::failure("manifest chunk record is truncated");
+        if (version >= 2U) {
+            std::uint64_t replica_count = 0;
+            if (!reader.read_integer(replica_count, 2U) || replica_count > kMaxReplicaNodeCount ||
+                replica_count > reader.remaining() / 3U)
+                return Result<FileManifest>::failure("manifest contains an invalid replica count");
+            for (std::uint64_t replica = 0; replica < replica_count; ++replica) {
+                std::uint64_t node_id_size = 0;
+                std::string node_id;
+                if (!reader.read_integer(node_id_size, 2U) || node_id_size == 0U ||
+                    node_id_size > 100U || !reader.read_string(static_cast<std::size_t>(node_id_size), node_id))
+                    return Result<FileManifest>::failure("manifest replica node id is truncated or invalid");
+                chunk.replica_node_ids.push_back(std::move(node_id));
+            }
+        }
         manifest.chunks.push_back(std::move(chunk));
     }
 

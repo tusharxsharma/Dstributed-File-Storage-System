@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 
 #include <openssl/evp.h>
 
@@ -34,6 +35,17 @@ bool valid_digest(std::string_view digest) {
     if (digest.size() != 64U) return false;
     for (const char ch : digest) {
         if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return false;
+    }
+    return true;
+}
+
+bool valid_node_id(std::string_view id) {
+    if (id.empty() || id.size() > 100U) return false;
+    for (const unsigned char ch : id) {
+        const bool allowed = (ch >= 'a' && ch <= 'z') ||
+                             (ch >= 'A' && ch <= 'Z') ||
+                             (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
+        if (!allowed) return false;
     }
     return true;
 }
@@ -100,6 +112,13 @@ Result<void> validate_manifest(const FileManifest& manifest) {
             return Result<void>::failure("manifest contains an invalid chunk size");
         if (!valid_digest(chunk.sha256))
             return Result<void>::failure("manifest contains an invalid chunk checksum");
+        if (chunk.replica_node_ids.size() > kMaxReplicaNodeCount)
+            return Result<void>::failure("manifest contains too many replica node IDs");
+        std::unordered_set<std::string> unique_nodes;
+        for (const auto& node_id : chunk.replica_node_ids) {
+            if (!valid_node_id(node_id) || !unique_nodes.insert(node_id).second)
+                return Result<void>::failure("manifest contains an invalid or duplicate replica node ID");
+        }
         if (total > std::numeric_limits<std::uint64_t>::max() - chunk.size_bytes)
             return Result<void>::failure("manifest file size overflows uint64");
         total += chunk.size_bytes;
@@ -111,7 +130,7 @@ Result<void> validate_manifest(const FileManifest& manifest) {
 } // namespace
 
 Result<FileManifest> FileTransfer::upload(
-    const std::filesystem::path& source, const std::string& file_id, const ChunkStore& store) {
+    const std::filesystem::path& source, const std::string& file_id, const ChunkStorage& store) {
     if (!valid_file_id(file_id))
         return Result<FileManifest>::failure("file id must contain 1 to 100 safe filename characters");
 
@@ -142,14 +161,15 @@ Result<FileManifest> FileTransfer::upload(
                 std::vector<std::byte> chunk(
                     buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(count));
                 const std::string chunk_id = make_chunk_id(file_id, sequence);
-                const auto saved = store.put(chunk_id, chunk);
+                const auto saved = store.put_chunk(chunk_id, chunk);
                 if (!saved) {
                     return Result<FileManifest>::failure(
                         "failed to store chunk " + std::to_string(sequence) + ": " + saved.error());
                 }
 
                 manifest.chunks.push_back(ChunkReference{
-                    sequence, chunk_id, count64, saved.value().sha256});
+                    sequence, chunk_id, count64, saved.value().sha256,
+                    saved.value().replica_node_ids});
                 manifest.total_size_bytes += count64;
                 if (sequence == std::numeric_limits<std::uint64_t>::max())
                     return Result<FileManifest>::failure("source contains too many chunks");
@@ -169,7 +189,7 @@ Result<FileManifest> FileTransfer::upload(
 }
 
 Result<void> FileTransfer::download(
-    const FileManifest& manifest, const ChunkStore& store,
+    const FileManifest& manifest, const ChunkStorage& store,
     const std::filesystem::path& destination) {
     const auto validation = validate_manifest(manifest);
     if (!validation) return validation;
@@ -188,7 +208,7 @@ Result<void> FileTransfer::download(
         Sha256Stream file_digest;
 
         for (const auto& reference : manifest.chunks) {
-            const auto loaded = store.get(reference.chunk_id);
+            const auto loaded = store.get_chunk(reference.chunk_id, reference.replica_node_ids);
             if (!loaded) {
                 output.close();
                 std::filesystem::remove(temporary);

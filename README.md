@@ -4,22 +4,23 @@ A C++20 learning project that grows from a reliable single-node chunk store into
 
 ## Project status
 
-**Current status — local catalog/CLI, loopback node chunk API, and placement selector prototype; remote CI is pending.** The repository has a tested C++20 chunk store, bounded-memory transfer path, persistent/checksummed manifests, POSIX manifest publication durability steps, conservative stale-temp recovery, deterministic fault-injection tests, same-process path serialization, a local catalog/CLI with resumable deletion cleanup, a POSIX `dfsnode` process with health and bounded chunk routes, and deterministic rendezvous-hash replica candidate selection. All 54 CTest tests passed in an Ubuntu 24.04 Docker container with AddressSanitizer and UndefinedBehaviorSanitizer enabled. The selector is not integrated into writes; file-level remote API, node discovery, replication, repair, and deployment features remain incomplete.
+**Current status — local file workflow and a two-node replication prototype; remote CI is pending.** The repository has a tested C++20 chunk store, bounded-memory transfer, persistent/checksummed manifests, POSIX manifest publication durability steps, stale-temp recovery, fault injection, process-local concurrency, a local catalog/CLI, a loopback node chunk API, deterministic rendezvous placement, and a replicated chunk adapter. Version 2 manifests persist per-chunk replica node IDs, and the loader accepts version 1 manifests. All 57 CTest tests passed in an Ubuntu 24.04 Docker container with ASan/UBSan. The multi-node path is limited to trusted same-host processes: membership/endpoints are supplied statically and endpoints are loopback-only. Cross-host deployment, authentication/TLS, dynamic health discovery, repair and remote CI remain incomplete.
 
 ## Planned capabilities
 
 - Stream files into bounded-size chunks rather than loading entire files into memory.
 - Verify chunk integrity with SHA-256 checksums.
-- Provide a persistent local file catalog and CLI; add the storage-node service and distributed metadata model in later milestones.
-- Replicate chunks across independent nodes and recover after node failures.
-- Add gRPC communication, metadata persistence, background repair, and observability.
+- Provide a persistent local file catalog and CLI, plus a small multi-process node and replica path.
+- Extend the local replica prototype with durable placement metadata, dynamic membership, cross-host security, and repair.
+- Add deployment configuration, operational metrics, and a workload-based benchmark after core distributed behavior is stable.
 
 ## Technology
 
 - C++20 and CMake
 - GoogleTest
 - OpenSSL Crypto for SHA-256
-- Later phases: gRPC / Protocol Buffers, PostgreSQL, Docker, Prometheus
+- POSIX sockets and a bounded HTTP chunk protocol for the local prototype
+- Docker for reproducible Linux builds and integration tests
 
 ## Build
 
@@ -36,6 +37,8 @@ GoogleTest is fetched by CMake when `BUILD_TESTING` is enabled. The first config
 The build creates `dfsctl`, a local catalog CLI. Its commands and storage behavior are documented in [docs/API.md](docs/API.md).
 
 On UNIX builds, CMake also creates `dfsnode`, a loopback-only process for health and bounded chunk operations. See the [API guide](docs/API.md) before running it.
+
+UNIX builds also support `remote-upload`, `remote-list`, `remote-inspect`, `remote-download`, and `remote-delete`. These commands use the coordinator's local manifest catalog and the node list supplied on each command. See [docs/API.md](docs/API.md) for the two-node walkthrough and placement limitations.
 
 ### Build and test with Docker
 

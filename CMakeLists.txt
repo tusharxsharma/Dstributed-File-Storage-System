@@ -28,6 +28,9 @@ add_library(dfs_core
     src/core/placement_policy.cpp
     src/common/checksum.cpp
 )
+if(UNIX)
+    target_sources(dfs_core PRIVATE src/core/replicated_chunk_storage.cpp)
+endif()
 target_include_directories(dfs_core PUBLIC include)
 target_link_libraries(dfs_core PUBLIC OpenSSL::Crypto Threads::Threads)
 
@@ -88,6 +91,13 @@ if(BUILD_TESTING)
             COMMAND ${DFS_BASH_PROGRAM}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/node_api_lifecycle.sh
                 $<TARGET_FILE:dfsnode>
+        )
+        add_test(
+            NAME dfs_distributed_file_lifecycle
+            COMMAND ${DFS_BASH_PROGRAM}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/distributed_file_lifecycle.sh
+                $<TARGET_FILE:dfsnode>
+                $<TARGET_FILE:dfsctl>
         )
     endif()
 endif()

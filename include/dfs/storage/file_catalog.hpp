@@ -1,10 +1,11 @@
 #pragma once
 
 #include "dfs/common/result.hpp"
-#include "dfs/storage/chunk_store.hpp"
+#include "dfs/storage/chunk_storage.hpp"
 #include "dfs/storage/file_transfer.hpp"
 
 #include <filesystem>
+#include <memory>
 #include <vector>
 
 namespace dfs {
@@ -14,6 +15,8 @@ namespace dfs {
 class FileCatalog {
 public:
     explicit FileCatalog(std::filesystem::path root);
+    FileCatalog(std::filesystem::path root,
+                std::shared_ptr<const ChunkStorage> chunk_storage);
 
     // File IDs are unique within one catalog. Existing IDs must be deleted
     // before replacement; failed uploads may leave unreferenced chunks.
@@ -36,6 +39,7 @@ private:
     std::filesystem::path root_;
     std::filesystem::path chunks_root_;
     std::filesystem::path manifests_root_;
+    std::shared_ptr<const ChunkStorage> chunk_storage_;
 };
 
 } // namespace dfs

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dfs/common/result.hpp"
+#include "dfs/storage/chunk_storage.hpp"
 
 #include <cstddef>
 #include <filesystem>
@@ -9,8 +10,6 @@
 
 namespace dfs {
 
-inline constexpr std::size_t kMaxChunkSizeBytes = 4U * 1024U * 1024U;
-
 struct ChunkInfo {
     std::string id;
     std::filesystem::path path;
@@ -18,7 +17,7 @@ struct ChunkInfo {
     std::string sha256;
 };
 
-class ChunkStore {
+class ChunkStore : public ChunkStorage {
 public:
     explicit ChunkStore(std::filesystem::path root);
 
@@ -31,6 +30,21 @@ public:
 
     // Removes one chunk. Removing a missing chunk is an idempotent success.
     [[nodiscard]] Result<void> remove(const std::string& chunk_id) const;
+
+    [[nodiscard]] Result<ChunkWriteMetadata> put_chunk(
+        const std::string& chunk_id, const std::vector<std::byte>& data) const override;
+    [[nodiscard]] Result<std::vector<std::byte>> get_chunk(
+        const std::string& chunk_id,
+        const std::vector<std::string>& replica_node_ids = {}) const override {
+        (void)replica_node_ids;
+        return get(chunk_id);
+    }
+    [[nodiscard]] Result<void> remove_chunk(
+        const std::string& chunk_id,
+        const std::vector<std::string>& replica_node_ids = {}) const override {
+        (void)replica_node_ids;
+        return remove(chunk_id);
+    }
 
     [[nodiscard]] const std::filesystem::path& root() const noexcept { return root_; }
 

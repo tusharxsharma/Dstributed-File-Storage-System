@@ -1,5 +1,6 @@
 #include "dfs/storage/file_catalog.hpp"
 
+#include "dfs/storage/chunk_store.hpp"
 #include "dfs/storage/manifest_store.hpp"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 
@@ -61,7 +63,15 @@ Result<bool> path_exists(const std::filesystem::path& path) {
 
 FileCatalog::FileCatalog(std::filesystem::path root)
     : root_(std::move(root)), chunks_root_(root_ / "chunks"),
-      manifests_root_(root_ / "manifests") {}
+      manifests_root_(root_ / "manifests"),
+      chunk_storage_(std::make_shared<ChunkStore>(chunks_root_)) {}
+
+FileCatalog::FileCatalog(std::filesystem::path root,
+                         std::shared_ptr<const ChunkStorage> chunk_storage)
+    : root_(std::move(root)), chunks_root_(root_ / "chunks"),
+      manifests_root_(root_ / "manifests"), chunk_storage_(std::move(chunk_storage)) {
+    if (!chunk_storage_) throw std::invalid_argument("chunk storage must not be null");
+}
 
 Result<FileManifest> FileCatalog::upload(
     const std::filesystem::path& source, const std::string& file_id) {
@@ -79,8 +89,7 @@ Result<FileManifest> FileCatalog::upload(
     if (deleting.value())
         return Result<FileManifest>::failure("file deletion is pending; retry delete before uploading");
 
-    const ChunkStore chunks(chunks_root_);
-    auto uploaded = FileTransfer::upload(source, file_id, chunks);
+    auto uploaded = FileTransfer::upload(source, file_id, *chunk_storage_);
     if (!uploaded) return uploaded;
 
     const ManifestStore store(manifest_path(root_, file_id));
@@ -149,7 +158,7 @@ Result<void> FileCatalog::download(
     if (!exists.value()) return Result<void>::failure("manifest does not exist");
     const auto loaded = ManifestStore(path).load();
     if (!loaded) return Result<void>::failure(loaded.error());
-    return FileTransfer::download(loaded.value(), ChunkStore(chunks_root_), destination);
+    return FileTransfer::download(loaded.value(), *chunk_storage_, destination);
 }
 
 Result<void> FileCatalog::remove_file(const std::string& file_id) {
@@ -181,9 +190,9 @@ Result<void> FileCatalog::remove_file(const std::string& file_id) {
     if (tombstone.value().file_id != file_id)
         return Result<void>::failure("deletion tombstone file id does not match its name");
 
-    const ChunkStore chunks(chunks_root_);
     for (const auto& reference : tombstone.value().chunks) {
-        const auto removed = chunks.remove(reference.chunk_id);
+        const auto removed = chunk_storage_->remove_chunk(
+            reference.chunk_id, reference.replica_node_ids);
         if (!removed) return Result<void>::failure(
             "delete chunk " + reference.chunk_id + ": " + removed.error());
     }

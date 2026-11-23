@@ -2,7 +2,7 @@
 
 ## Status convention
 
-**Implemented** describes code present in the current worktree or repository history. **Planned** describes the target distributed system and is not an available feature yet. Repository Day 8 is locally verified; remote CI is pending.
+**Implemented** describes code present in the current worktree or repository history. **Planned** describes the target distributed system and is not an available feature yet. Repository Days 7–9 and delivery day 8 are locally verified; remote CI is pending.
 
 ## Current modules
 
@@ -10,12 +10,14 @@
 |---|---|---|
 | `Checksum` | SHA-256 helper for bounded buffers | `src/common/checksum.cpp` |
 | `ChunkStore` | Validate chunk IDs, publish one chunk, read and verify it | `src/core/chunk_store.cpp` |
-| `FileTransfer` | Stream source files into chunks and reconstruct verified output | `src/core/file_transfer.cpp` |
+| `ChunkStorage` | Transfer-facing put/get/delete contract implemented by local or replicated storage | `include/dfs/storage/chunk_storage.hpp` |
+| `FileTransfer` | Stream source files into chunks and reconstruct verified output through `ChunkStorage` | `src/core/file_transfer.cpp` |
 | `ManifestStore` | Encode, validate, durably publish and load file manifests | `src/core/manifest_store.cpp` |
-| `FileCatalog` | Persistent local upload/list/inspect/download/delete workflow | `src/core/file_catalog.cpp` |
+| `FileCatalog` | Persistent upload/list/inspect/download/delete workflow with injectable local or replicated chunk storage | `src/core/file_catalog.cpp` |
 | `dfsctl` | CLI front-end for local catalog operations | `src/cli/main.cpp` |
 | `dfsnode` | POSIX loopback HTTP process; catalog health plus bounded chunk PUT/GET/DELETE | `src/node/main.cpp` |
 | `PlacementPolicy` | Deterministic rendezvous-hash candidate selection over a supplied node snapshot | `src/core/placement_policy.cpp` |
+| `ReplicatedChunkStorage` | Write every selected replica, read from the first responding selected node, and remove all selected copies | `src/core/replicated_chunk_storage.cpp` (UNIX) |
 | Path mutex helper | Provide fixed-size process-wide path stripes | `include/dfs/storage/detail/path_mutex.hpp` (Day 7, locally verified) |
 | `Result<T>` | Return success values or explicit error strings | `include/dfs/common/result.hpp` |
 
@@ -28,13 +30,13 @@
 
 ## Manifest format
 
-Version 1 is a bounded binary encoding with little-endian integers:
+Versions 1 and 2 are bounded binary encodings with little-endian integers:
 
 1. 8-byte magic `DFSMAN01`.
 2. 16-bit version and 16-bit reserved field.
 3. 64-bit total file size and 32-bit chunk count.
 4. 16-bit file-ID length, file ID, and 64 ASCII digest bytes.
-5. For each ordered chunk: 64-bit sequence, 16-bit ID length, chunk ID, 64-bit size, and 64 ASCII digest bytes.
+5. For each ordered chunk: 64-bit sequence, 16-bit ID length, chunk ID, 64-bit size, and 64 ASCII digest bytes. Version 2 appends a 16-bit replica count and, for each replica, a 16-bit node-ID length and node ID (up to 64 IDs, each 1–100 safe ASCII characters). Version 1 loads with an empty placement list.
 6. 64 ASCII hex bytes containing SHA-256 over all preceding encoded bytes.
 
 The loader checks the 64 MiB file bound before allocation; it rejects unsupported versions, malformed fields, invalid IDs/digests, non-contiguous sequences, unexpected chunk IDs, invalid sizes, length/count inconsistencies, trailing/truncated data, and checksum mismatch. The checksum detects accidental corruption but is not a signature.
@@ -101,11 +103,20 @@ On POSIX: validate and encode in memory; acquire the path stripe; create a uniqu
 - List scans regular `.manifest` files, validates each record and filename/ID match, ignores tombstones and sorts by ID.
 - Delete renames the manifest to `<id>.manifest.deleting` before removing chunks. A retry resumes cleanup using the tombstone. Missing-file delete is idempotent. The metadata file is hidden immediately, while chunk cleanup may be incomplete until retry succeeds.
 - This lock is process-local. Separate processes using the same data root are unsupported concurrently.
-- `dfsnode` is built on UNIX platforms, binds to `127.0.0.1`, and handles one HTTP request at a time. It limits headers to 8 KiB, chunk bodies to 4 MiB, and socket reads to two seconds. `/healthz` checks catalog listing; `PUT/GET/DELETE /v1/chunks/<id>` use ChunkStore, whose GET verifies stored checksums. SIGINT/SIGTERM close the listener and stop the loop. There is no remote manifest/catalog API, authentication, TLS, cross-process locking, or replication.
+- `dfsnode` is built on UNIX platforms, binds to `127.0.0.1`, and handles one HTTP request at a time. It limits headers to 8 KiB, chunk bodies to 4 MiB, and socket reads to two seconds. `/healthz` checks catalog listing; `PUT/GET/DELETE /v1/chunks/<id>` use ChunkStore, whose GET verifies stored checksums. SIGINT/SIGTERM close the listener and stop the loop. The node has no remote manifest/catalog API, authentication, TLS, or cross-host listener.
 
 ## Placement candidate ranking
 
-`PlacementPolicy::select_replicas(chunk_id, healthy_nodes, replication_factor)` computes SHA-256 over `node_id`, a NUL separator, and `chunk_id`, then sorts candidates by descending digest, with node ID as a deterministic tie-break. It returns the first `replication_factor` distinct nodes. Input node order does not affect the result. The caller must supply a health-filtered membership snapshot and a factor from 1 through the number of nodes. This class does not discover health, call `dfsnode`, persist assignments, write replica bytes, or retry failures; those belong to a future coordinator.
+`PlacementPolicy::select_replicas(chunk_id, nodes, replication_factor)` computes SHA-256 over `node_id`, a NUL separator, and `chunk_id`, then sorts candidates by descending digest, with node ID as a deterministic tie-break. It returns the first `replication_factor` distinct nodes. Input node order does not affect the result. The current `ReplicatedChunkStorage` caller supplies a static node set and factor; it does not health-filter nodes before selection.
+
+## Replicated chunk storage and failure semantics
+
+- The UNIX adapter accepts a static node list and replication factor. Endpoint syntax is `host:port`; chunk IDs are restricted before being appended to the HTTP path.
+- Each request uses one TCP connection, HTTP/1.1 with `Connection: close`, a three-second connect/read/write timeout, and a response-size cap of 4 MiB plus headers. The node independently caps headers at 8 KiB, bodies at 4 MiB, and reads at two seconds.
+- `put_chunk` computes rendezvous placement, sends the chunk sequentially to every selected node, and returns its SHA-256 and ordered node IDs only if every node returns HTTP 201. A later replica failure can leave earlier replicas with orphan chunks. `FileCatalog` does not save the file manifest when `FileTransfer::upload` fails.
+- `get_chunk` uses node IDs persisted in the manifest (or recomputes placement for a version 1 manifest) and tries replicas in order until one returns HTTP 200. The node's `ChunkStore::get` verifies its on-disk checksum; `FileTransfer` then verifies manifest chunk and whole-file checksums. A corrupted or unavailable node can be skipped if another selected replica is good.
+- `remove_chunk` attempts every selected copy and reports failure if any request fails. Since file deletion first writes a tombstone, retrying `remote-delete` after the node returns finishes cleanup.
+- The node endpoint map is supplied with each command. It must contain every node ID referenced by a version 2 manifest; version 1 manifests use current placement as a compatibility fallback. Dynamic health filtering, repair, TLS/authentication, and cross-host deployment are not implemented.
 
 ## Target modules (planned)
 
@@ -117,7 +128,7 @@ On POSIX: validate and encode in memory; acquire the path stripe; create a uniqu
 | Repair worker | Detect unavailable/corrupt replicas, enqueue bounded retries, restore replication only after checksum verification |
 | Distributed client commands | Add remote upload, list, inspect, download, delete, and health commands after the service/API contract is implemented |
 
-The local chunk process is present, but the file-service and distributed modules are not. Protocol, placement, metadata commit, retry, and delete semantics must be written down and tested before describing the system as distributed.
+The local chunk API and a static-membership file coordinator are present. The current remote workflow is an interview/demo prototype, not a secure production distributed service. Remaining modules include persisted assignments, dynamic node health, a remote metadata API, repair, authentication/TLS, and cross-host deployment.
 
 ## Test map
 
@@ -131,7 +142,8 @@ The local chunk process is present, but the file-service and distributed modules
 | `tests/unit/placement_policy_test.cpp` | Deterministic ranking, distinct replicas and invalid membership/factor rejection |
 | `tests/integration/cli_lifecycle.cmake` | End-to-end CLI upload/list/inspect/download/checksum/delete flow |
 | `tests/integration/node_api_lifecycle.sh` | Node health, chunk PUT/GET/DELETE, invalid-ID handling and graceful shutdown |
+| `tests/integration/distributed_file_lifecycle.sh` | Two-node multi-chunk upload, read failover with one node down, and tombstone delete retry |
 
-The current GitHub Actions workflow builds with CMake and runs GoogleTest under ASan/UBSan on Ubuntu. It does not yet exercise multiple processes, Windows filesystem replacement semantics, RPC, or a multi-node runtime.
+The current GitHub Actions workflow builds with CMake and runs CTest under ASan/UBSan on Ubuntu, including a local two-process multi-node scenario. It does not exercise cross-host networking, authentication/TLS, Windows filesystem replacement semantics, automatic repair, or production-scale load.
 
 On Windows, `scripts/test-container.ps1` builds the pinned Ubuntu test image from `Dockerfile.test` and runs CTest in a disposable container. The image keeps compiler/build output out of the working tree and enables the same sanitizer flags as CI.

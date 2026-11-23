@@ -145,4 +145,11 @@ Result<void> ChunkStore::remove(const std::string& chunk_id) const {
     }
 }
 
+Result<ChunkWriteMetadata> ChunkStore::put_chunk(
+    const std::string& chunk_id, const std::vector<std::byte>& data) const {
+    const auto stored = put(chunk_id, data);
+    if (!stored) return Result<ChunkWriteMetadata>::failure(stored.error());
+    return Result<ChunkWriteMetadata>::success(ChunkWriteMetadata{stored.value().sha256, {}});
+}
+
 } // namespace dfs

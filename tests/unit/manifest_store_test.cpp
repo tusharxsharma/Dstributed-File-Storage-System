@@ -1,9 +1,11 @@
 #include "dfs/common/checksum.hpp"
 #include "dfs/storage/file_transfer.hpp"
 #include "dfs/storage/manifest_store.hpp"
+#include "dfs/storage/chunk_store.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <atomic>
 #include <array>
@@ -123,6 +125,38 @@ TEST_F(ManifestStoreTest, RoundTripsEmptyFileManifest) {
     EXPECT_TRUE(loaded.value().chunks.empty());
 }
 
+TEST_F(ManifestStoreTest, PersistsReplicaNodeIdsInVersionTwoManifest) {
+    auto manifest = sample_manifest();
+    manifest.chunks.front().replica_node_ids = {"node-a", "node_b"};
+    const dfs::ManifestStore store(root_ / "replicas.manifest");
+    ASSERT_TRUE(store.save(manifest));
+    const auto loaded = store.load();
+    ASSERT_TRUE(loaded) << loaded.error();
+    EXPECT_EQ(loaded.value().chunks.front().replica_node_ids,
+              manifest.chunks.front().replica_node_ids);
+}
+
+TEST_F(ManifestStoreTest, LoadsVersionOneManifestWithoutReplicaMetadata) {
+    const dfs::ManifestStore store(root_ / "legacy.manifest");
+    ASSERT_TRUE(store.save(sample_manifest()));
+    auto encoded = read_all(store.path());
+    ASSERT_GT(encoded.size(), 66U);
+    // Version 1 ended each chunk record immediately after its SHA-256 field.
+    encoded.erase(encoded.end() - 66, encoded.end() - 64);
+    encoded[8] = 1;
+    std::vector<std::byte> payload;
+    payload.reserve(encoded.size() - 64U);
+    for (std::size_t i = 0; i < encoded.size() - 64U; ++i)
+        payload.push_back(static_cast<std::byte>(static_cast<unsigned char>(encoded[i])));
+    const auto digest = dfs::Checksum::sha256(payload);
+    std::copy(digest.begin(), digest.end(), encoded.end() - 64);
+    write_all(store.path(), encoded);
+
+    const auto loaded = store.load();
+    ASSERT_TRUE(loaded) << loaded.error();
+    EXPECT_TRUE(loaded.value().chunks.front().replica_node_ids.empty());
+}
+
 TEST_F(ManifestStoreTest, PersistsUploadedManifestForLaterReconstruction) {
     const auto source = root_ / "source.bin";
     {
@@ -175,7 +209,7 @@ TEST_F(ManifestStoreTest, RejectsUnsupportedFormatVersion) {
     ASSERT_TRUE(store.save(sample_manifest()));
     auto encoded = read_all(store.path());
     ASSERT_GT(encoded.size(), 10U);
-    encoded[8] = static_cast<char>(2);
+    encoded[8] = static_cast<char>(3);
     write_all(store.path(), encoded);
 
     const auto loaded = store.load();

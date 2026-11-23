@@ -1,4 +1,5 @@
 #include "dfs/storage/file_catalog.hpp"
+#include "dfs/storage/chunk_store.hpp"
 
 #include <gtest/gtest.h>
 

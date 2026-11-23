@@ -2,14 +2,18 @@
 
 ## Purpose and scope
 
-This project is evolving into a small, interview-ready distributed file storage system. The checked-in implementation currently provides a **single-node local storage library and CLI**, plus a separate loopback-only health and chunk API process. This document separates what exists today from the target design so that planned behavior is not mistaken for a current guarantee.
+This project is evolving into a small, interview-ready distributed file storage system. The checked-in implementation provides a local storage library and CLI, plus a same-host multi-process replication prototype using loopback-only storage nodes. This document separates what exists today from the target design so planned behavior is not mistaken for a current guarantee.
 
-## Current system boundary (repository Day 9; placement selector prototype)
+## Current system boundary (local workflow and multi-process prototype)
 
 ```mermaid
 flowchart LR
     User[User / CLI] --> CLI[dfsctl]
     CLI --> Catalog[FileCatalog]
+    CLI --> ReplicaStore[ReplicatedChunkStorage]
+    ReplicaStore --> Placement[PlacementPolicy]
+    ReplicaStore --> NodeA[dfsnode A]
+    ReplicaStore --> NodeB[dfsnode B]
     Probe[Local health probe] --> Node[dfsnode]
     Node --> Catalog
     Catalog --> FT[FileTransfer]
@@ -20,7 +24,7 @@ flowchart LR
     MS --> Meta[(Local manifest file)]
 ```
 
-The current catalog and CLI provide persistent local upload/list/inspect/download/delete behavior. A separate `dfsnode` process exposes a loopback-only `/healthz` endpoint and bounded raw chunk PUT/GET/DELETE routes, and exits on SIGINT/SIGTERM. A deterministic rendezvous placement selector exists as a library primitive, but it is not wired into upload or node discovery. There is no file-level remote API, multi-node coordinator, active replication, or repair worker yet. `FileCatalog` explicitly saves manifests and uses a deletion tombstone to resume chunk cleanup after interruption.
+The catalog supports persistent upload/list/inspect/download/delete behavior. UNIX `dfsctl remote-*` commands use rendezvous placement and replicate each chunk across a statically supplied set of loopback `dfsnode` processes. Manifest v2 stores ordered replica node IDs per chunk; v1 remains readable and uses the deterministic placement fallback. The coordinator publishes the file manifest only after every selected replica acknowledges every chunk. Reads fail over across recorded replicas and deletion can resume from its tombstone. Dynamic health discovery, automatic repair, authentication/TLS and cross-host networking remain unimplemented.
 
 ## Target deployment shape
 
@@ -52,12 +56,12 @@ The catalog owns logical file metadata and placement decisions. Each storage nod
 4. `ChunkStore` writes each chunk through a temporary sibling and rename.
 5. `FileCatalog` persists the returned ordered manifest with `ManifestStore`; listing and inspection therefore survive process restarts.
 
-### Upload (target distributed path)
+### Upload (current multi-process prototype)
 
-1. Accept a new file version or idempotency key.
-2. Stream each chunk to its deterministic set of storage nodes and verify node acknowledgements.
-3. Commit file metadata only after the required replica acknowledgements arrive.
-4. Return the committed version and its checksum; expose partial failures for reconciliation rather than publishing an incomplete manifest.
+1. CLI receives the coordinator root, replication factor and static node IDs/endpoints.
+2. Stream each chunk through `ReplicatedChunkStorage`; rendezvous placement selects replicas.
+3. Require HTTP 201 from every selected node and record ordered replica IDs in the manifest.
+4. Publish the manifest only after all chunks have succeeded; failed upload can leave orphan chunks.
 
 ### Download (current local path)
 
@@ -71,7 +75,9 @@ The catalog owns logical file metadata and placement decisions. Each storage nod
 2. Remove each referenced chunk; remove the tombstone only after cleanup succeeds.
 3. A retry resumes from an existing tombstone. Calls are serialized within one process, not across processes.
 
-### Download (target distributed path)
+### Download (current multi-process prototype)
+
+Use the persisted replica IDs for each chunk, or deterministic selection for a legacy v1 manifest. Try configured endpoints in order; node checksum validation and whole-file validation precede output publication. The endpoint map must include every referenced node ID.
 
 For each chunk, choose a healthy replica, verify the bytes, and try another replica on a recoverable node failure. Keep ordering and whole-file checksum validation at the transfer boundary.
 

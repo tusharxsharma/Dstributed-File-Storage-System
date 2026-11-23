@@ -2,7 +2,7 @@
 
 ## Delivery schedule status (November 23, 2026)
 
-The ten-session delivery plan treats repository milestones 1–6 as work completed in delivery sessions 1–4, matching the user's schedule count while preserving the dated engineering history below. Three delivery sessions remain through the November 29, 2026 goal, including the current RPC/coordinator session. Repository milestones Day 7 (local concurrency), Day 8 (catalog/CLI), and Day 9 (node process/chunk API) are verified locally; deterministic placement selection is implemented and locally tested as delivery session 8. Do not renumber or rewrite the earlier dated notes to force the two numbering systems to match.
+The ten-session delivery plan treats repository milestones 1–6 as work completed in delivery sessions 1–4, matching the user's schedule count while preserving the dated engineering history below. Two delivery sessions remain through the November 29, 2026 goal. Repository milestones Day 7 (local concurrency), Day 8 (catalog/CLI), and Day 9 (node process/chunk API), plus delivery session 8 (replicated coordinator), are verified locally. Do not renumber or rewrite the earlier dated notes to force the two numbering systems to match.
 
 ## 2026-11-23 — Delivery Day 8: deterministic replica candidate selection
 
@@ -38,7 +38,7 @@ Integrate node membership and remote chunk transfer into a small coordinator pat
 - Health confirms metadata listing only. It does not establish disk capacity, node membership, replication health, or a distributed file catalog.
 
 ### Next milestone
-Add a small node-to-node data API and deterministic placement only if the protocol, validation and runtime checks can stay within the remaining three delivery sessions.
+The remote coordinator and deterministic placement are implemented and tested. Continue with node health and recovery behavior, then operational documentation and a final full audit during the two remaining delivery sessions.
 
 ## 2026-11-23 — Repository Day 8: persistent local catalog and CLI (local verification passed)
 
@@ -240,3 +240,16 @@ Day 6: introduce syscall fault injection around manifest write, file fsync, clos
 
 ### Next milestone
 Day 7: define and test same-chunk and same-manifest concurrency semantics, starting with the smallest local synchronization policy and race-focused tests.
+
+
+## 2026-11-23 — Delivery Day 8 follow-up: persisted replica placement
+
+### Implemented
+- Added manifest format version 2 with an ordered list of replica node IDs on each chunk reference. The decoder continues to accept version 1 manifests and leaves their placement list empty.
+- Updated the storage contract so replicated uploads return selected node IDs; downloads and deletes route using the IDs stored in each manifest.
+- Kept version 1 compatibility by falling back to deterministic selection when placement metadata is absent.
+- Added tests for version 2 placement round-trip and version 1 compatibility. Updated HLD/LLD, API, roadmap and learning notes.
+
+### Verification
+- Pinned Ubuntu 24.04 Docker build passed with ASan/UBSan; CTest passed **57/57** tests in **5.41 seconds**, including the two-process distributed lifecycle.
+- `git diff --check` passed. Remote GitHub Actions verification is still pending.

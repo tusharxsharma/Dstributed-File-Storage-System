@@ -63,4 +63,30 @@ GET    /v1/chunks/<chunk-id>     raw bytes with verified chunk checksum
 DELETE /v1/chunks/<chunk-id>     idempotent removal
 ```
 
-PUT returns 201, GET returns 200 or 404, DELETE returns 200, invalid IDs return 400, oversized/malformed requests are rejected, and unknown routes return 404. Each connection handles one request and closes; the server is sequential, with an 8 KiB header limit and a two-second socket read timeout. Chunk bytes are verified by `ChunkStore` on GET. The endpoint binds only to `127.0.0.1`; it is intended for local checks and container probes, not remote clients. There is no authentication or TLS. Press Ctrl+C or send SIGTERM for graceful shutdown. This is a single-node chunk interface, not a distributed file API; catalog metadata, placement, replication and cross-process coordination are not provided by these endpoints.
+PUT returns 201, GET returns 200 or 404, DELETE returns 200, invalid IDs return 400, oversized/malformed requests are rejected, and unknown routes return 404. Each connection handles one request and closes; the server is sequential, with an 8 KiB header limit and a two-second socket read timeout. Chunk bytes are verified by `ChunkStore` on GET. The endpoint binds only to `127.0.0.1`; it has no authentication or TLS and is suitable only for trusted local use. Press Ctrl+C or send SIGTERM for graceful shutdown.
+
+## Replicated file commands (UNIX)
+
+Start one node process for each distinct data root and port:
+
+```bash
+./build/dfsnode ./node-a 8081
+./build/dfsnode ./node-b 8082
+```
+
+In another terminal, provide a stable node ID and endpoint for each node:
+
+```bash
+./build/dfsctl ./coordinator remote-upload ./sample.bin sample-1 2 \
+  node-a=127.0.0.1:8081 node-b=127.0.0.1:8082
+./build/dfsctl ./coordinator remote-list
+./build/dfsctl ./coordinator remote-inspect sample-1
+./build/dfsctl ./coordinator remote-download sample-1 ./restored.bin 2 \
+  node-a=127.0.0.1:8081 node-b=127.0.0.1:8082
+./build/dfsctl ./coordinator remote-delete sample-1 2 \
+  node-a=127.0.0.1:8081 node-b=127.0.0.1:8082
+```
+
+The coordinator stores manifests under `<coordinator-root>/manifests`; chunk bytes remain on the selected nodes. Placement uses deterministic rendezvous hashing over chunk ID and node ID. The CLI sends each chunk to every selected replica and publishes the file manifest only after all selected writes acknowledge. If a write fails partway, the file is not published but orphan chunks may remain. Download tries the selected replicas in deterministic order and verifies both chunk and whole-file checksums. Delete hides the manifest first, then removes all selected copies; if a node is unavailable, retry delete after it returns to finish from the tombstone.
+
+Version 2 manifests persist each chunk's ordered replica node IDs, so later reads and deletes use the recorded assignment rather than recalculating it. Version 1 manifests remain readable and have no placement list; those use the current deterministic selection as a compatibility fallback. Configure endpoints for every referenced node ID when accessing a file. This is a local multi-process demonstration; `dfsnode` still binds to loopback, has no TLS/authentication, no cross-host deployment mode, and no automatic health discovery or repair. Do not expose it on an untrusted network.
