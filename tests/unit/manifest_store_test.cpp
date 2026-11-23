@@ -5,6 +5,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <atomic>
+#include <array>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +15,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <thread>
 #if defined(__unix__) || defined(__APPLE__)
 #include <unistd.h>
 #endif
@@ -65,6 +68,22 @@ protected:
         output.write(data.data(), static_cast<std::streamsize>(data.size()));
     }
 };
+
+bool same_manifest(const dfs::FileManifest& actual, const dfs::FileManifest& expected) {
+    if (actual.file_id != expected.file_id ||
+        actual.total_size_bytes != expected.total_size_bytes ||
+        actual.sha256 != expected.sha256 ||
+        actual.chunks.size() != expected.chunks.size()) return false;
+    for (std::size_t index = 0; index < actual.chunks.size(); ++index) {
+        const auto& actual_chunk = actual.chunks[index];
+        const auto& expected_chunk = expected.chunks[index];
+        if (actual_chunk.sequence != expected_chunk.sequence ||
+            actual_chunk.chunk_id != expected_chunk.chunk_id ||
+            actual_chunk.size_bytes != expected_chunk.size_bytes ||
+            actual_chunk.sha256 != expected_chunk.sha256) return false;
+    }
+    return true;
+}
 } // namespace
 
 TEST_F(ManifestStoreTest, SavesAndReloadsManifestDeterministically) {
@@ -307,6 +326,100 @@ TEST_F(ManifestStoreTest, RejectsNegativeCleanupAge) {
     const dfs::ManifestStore store(root_ / "negative.manifest");
     const auto cleaned = store.cleanup_stale_temporary_files(std::chrono::seconds(-1));
     EXPECT_FALSE(cleaned);
+}
+
+TEST_F(ManifestStoreTest, ConcurrentSavesToSamePathLeaveACompleteManifest) {
+    constexpr std::size_t kWriterCount = 6U;
+    constexpr std::size_t kIterations = 8U;
+    const auto path = root_ / "concurrent.manifest";
+    const auto populated = sample_manifest();
+    const auto empty_payload = bytes("");
+    const dfs::FileManifest empty{
+        "sample-file", 0U, dfs::Checksum::sha256(empty_payload), {}};
+    const std::array<dfs::FileManifest, 2U> manifests{populated, empty};
+
+    std::atomic<bool> start{false};
+    std::atomic<bool> saves_succeeded{true};
+    std::vector<std::thread> writers;
+    writers.reserve(kWriterCount);
+    for (std::size_t writer = 0; writer < kWriterCount; ++writer) {
+        writers.emplace_back([&, writer] {
+            const dfs::ManifestStore store(path);
+            while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+            for (std::size_t iteration = 0; iteration < kIterations; ++iteration) {
+                const auto saved = store.save(manifests[(writer + iteration) % manifests.size()]);
+                if (!saved) saves_succeeded.store(false, std::memory_order_relaxed);
+            }
+        });
+    }
+    start.store(true, std::memory_order_release);
+    for (auto& writer : writers) writer.join();
+
+    ASSERT_TRUE(saves_succeeded.load());
+    const auto loaded = dfs::ManifestStore(path).load();
+    ASSERT_TRUE(loaded) << loaded.error();
+    EXPECT_TRUE(same_manifest(loaded.value(), populated) ||
+                same_manifest(loaded.value(), empty));
+    for (const auto& entry : std::filesystem::directory_iterator(root_)) {
+        EXPECT_FALSE(entry.path().filename().string().starts_with("concurrent.manifest.tmp."));
+    }
+}
+
+TEST_F(ManifestStoreTest, LoadsDuringConcurrentSavesAlwaysReturnACompleteManifest) {
+    constexpr std::size_t kWriterCount = 4U;
+    constexpr std::size_t kIterations = 24U;
+    const auto path = root_ / "read-write.manifest";
+    const auto populated = sample_manifest();
+    const auto empty_payload = bytes("");
+    const dfs::FileManifest empty{
+        "sample-file", 0U, dfs::Checksum::sha256(empty_payload), {}};
+    const std::array<dfs::FileManifest, 2U> manifests{populated, empty};
+    ASSERT_TRUE(dfs::ManifestStore(path).save(populated));
+
+    std::atomic<std::size_t> writers_remaining{kWriterCount};
+    std::atomic<std::size_t> reads_observed{0U};
+    std::atomic<std::size_t> failures{0U};
+    std::atomic<bool> start{false};
+    std::atomic<bool> reader_ready{false};
+
+    std::thread reader([&] {
+        const dfs::ManifestStore store(path);
+        reader_ready.store(true, std::memory_order_release);
+        while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+        do {
+            const auto loaded = store.load();
+            reads_observed.fetch_add(1U, std::memory_order_relaxed);
+            if (!loaded) {
+                failures.fetch_add(1U, std::memory_order_relaxed);
+                continue;
+            }
+            if (!same_manifest(loaded.value(), populated) &&
+                !same_manifest(loaded.value(), empty))
+                failures.fetch_add(1U, std::memory_order_relaxed);
+        } while (writers_remaining.load(std::memory_order_acquire) != 0U);
+    });
+
+    std::vector<std::thread> writers;
+    writers.reserve(kWriterCount);
+    for (std::size_t writer = 0; writer < kWriterCount; ++writer) {
+        writers.emplace_back([&, writer] {
+            const dfs::ManifestStore store(path);
+            while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+            for (std::size_t iteration = 0; iteration < kIterations; ++iteration) {
+                const auto saved = store.save(manifests[(writer + iteration) % manifests.size()]);
+                if (!saved) failures.fetch_add(1U, std::memory_order_relaxed);
+            }
+            writers_remaining.fetch_sub(1U, std::memory_order_release);
+        });
+    }
+
+    while (!reader_ready.load(std::memory_order_acquire)) std::this_thread::yield();
+    start.store(true, std::memory_order_release);
+    for (auto& writer : writers) writer.join();
+    reader.join();
+
+    EXPECT_GT(reads_observed.load(), 0U);
+    EXPECT_EQ(failures.load(), 0U);
 }
 
 

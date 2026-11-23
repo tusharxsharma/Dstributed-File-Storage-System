@@ -1,4 +1,5 @@
 #include "dfs/storage/chunk_store.hpp"
+#include "dfs/storage/detail/path_mutex.hpp"
 
 #include "dfs/common/checksum.hpp"
 
@@ -39,6 +40,10 @@ Result<ChunkInfo> ChunkStore::put(const std::string& chunk_id,
     if (data.size() > kMaxChunkSizeBytes) {
         return Result<ChunkInfo>::failure("chunk exceeds the 4 MiB size limit");
     }
+
+    // Lock by destination, not by object instance, so stores sharing a root
+    // serialize publication of the same chunk within this process.
+    std::lock_guard lock(detail::path_mutex(destination.value()));
 
     try {
         std::filesystem::create_directories(root_);
@@ -82,6 +87,8 @@ Result<ChunkInfo> ChunkStore::put(const std::string& chunk_id,
 Result<std::vector<std::byte>> ChunkStore::get(const std::string& chunk_id) const {
     const auto source = path_for(chunk_id);
     if (!source) return Result<std::vector<std::byte>>::failure(source.error());
+
+    std::lock_guard lock(detail::path_mutex(source.value()));
 
     try {
         std::ifstream input(source.value(), std::ios::binary);

@@ -1,5 +1,30 @@
 # Development Progress
 
+## Delivery schedule status (November 23, 2026)
+
+The ten-session delivery plan treats repository milestones 1–6 as work completed in delivery sessions 1–4, matching the user's schedule count while preserving the dated engineering history below. Six delivery sessions remain through the November 29, 2026 goal. The current branch is entering repository milestone Day 7 (local concurrency). Do not renumber or rewrite the earlier dated notes to force the two numbering systems to match.
+
+## 2026-11-23 — Repository Day 7: same-process path concurrency (local verification passed)
+
+### Implemented for review
+- Added separate HLD and LLD documents with current-versus-planned status, data-flow diagrams, format and operation details, and explicit failure/concurrency guarantees.
+- Added a fixed-size, process-wide striped mutex table keyed by absolute, lexically normalized paths. Its memory use is bounded; collisions only serialize unrelated paths.
+- Serialized ChunkStore reads/writes by destination path, including calls through separate ChunkStore objects in the same process.
+- Serialized ManifestStore save/load/recovery operations by manifest path.
+- Added concurrent-writer tests for one chunk ID and one manifest path, plus a reader stress test requiring every overlapping manifest load to match a complete known version.
+- Added a pinned Ubuntu test image and PowerShell entry point so Windows contributors can run the sanitizer build and suite without a host C++ toolchain.
+- Updated the roadmap, architecture, and README status to distinguish the completed local-storage work from distributed features still planned.
+
+### Verification
+- Windows has no local CMake/compiler toolchain. Docker Desktop's normal user path cannot read its per-user registration, but the Linux engine was reachable through the approved elevated Docker CLI path.
+- Ran `scripts/test-container.ps1`; its pinned Ubuntu 24.04 image configured and built with `-DCMAKE_BUILD_TYPE=Debug -DDFS_ENABLE_SANITIZERS=ON`, then passed the full CTest suite: **43/43 passed** (4.30 seconds on the latest run). This includes AddressSanitizer and UndefinedBehaviorSanitizer.
+- The runtime container is removed after each run; the image remains local. GitHub Actions verification is pending; do not mark the repository milestone complete until remote CI also passes.
+
+### Known limits
+- Locks coordinate threads in one process only; they do not provide cross-process or cross-host exclusion.
+- Hash collisions in the bounded lock table may briefly serialize unrelated paths.
+- Per-chunk serialization does not make a multi-chunk upload atomic when two uploads reuse the same file ID.
+
 ## 2026-11-17 — Day 1: foundation and chunk-store prototype
 
 ### Completed

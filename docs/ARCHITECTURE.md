@@ -77,3 +77,9 @@ ManifestStore can explicitly scan only the sibling temporary-file prefix associa
 ## Day 6: deterministic fault injection
 
 ManifestStore now accepts an injected operations object for temporary-file creation, write, file/directory fsync, close, rename, parent-directory open and recovery removal. Normal construction uses POSIX wrappers. Tests override one operation at a time and assert the pre-rename preservation invariant or the post-rename visible-but-durability-uncertain outcome. This is a test seam, not a new platform-independent durability guarantee. ChunkStore and transfer operations are not covered.
+
+## Day 7: process-local path serialization
+
+ChunkStore reads and writes to the same normalized destination path are serialized by a bounded process-wide striped mutex table. ManifestStore save, load and stale-temp cleanup use the same path-lock helper. The table has a fixed number of stripes, so lock memory does not grow with the number of chunk IDs; unrelated paths can occasionally share a stripe and wait briefly. Locking by path rather than by object means two store instances in the same process coordinate when given equivalent paths.
+
+This policy defines same-process behavior: same-chunk writes are serialized and therefore last-writer-wins, same-manifest saves are serialized, and a read in this process does not overlap a write to the same path. It does not prevent another process or host from writing the same files. A striped lock also is not a transaction across all chunks in a file upload; concurrent uploads using the same file ID can interleave chunk publications. Higher-level upload transactions and cross-process locking remain future work.

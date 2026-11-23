@@ -1,4 +1,5 @@
 #include "dfs/storage/manifest_store.hpp"
+#include "dfs/storage/detail/path_mutex.hpp"
 
 #include "dfs/common/checksum.hpp"
 #include "dfs/storage/chunk_store.hpp"
@@ -347,6 +348,8 @@ Result<void> ManifestStore::save(const FileManifest& manifest) const {
     const auto encoded = encode_manifest(manifest);
     if (!encoded) return Result<void>::failure(encoded.error());
 
+    std::lock_guard lock(detail::path_mutex(path_));
+
     try {
         if (!path_.parent_path().empty())
             std::filesystem::create_directories(path_.parent_path());
@@ -424,6 +427,7 @@ Result<std::size_t> ManifestStore::cleanup_stale_temporary_files(
         return Result<std::size_t>::failure("manifest path must include a filename");
     if (minimum_age.count() < 0)
         return Result<std::size_t>::failure("minimum temporary-file age must not be negative");
+    std::lock_guard lock(detail::path_mutex(path_));
 #if defined(__unix__) || defined(__APPLE__)
     try {
         const std::filesystem::path directory =
@@ -475,6 +479,7 @@ Result<std::size_t> ManifestStore::cleanup_stale_temporary_files(
 Result<FileManifest> ManifestStore::load() const {
     if (path_.empty() || path_.filename().empty())
         return Result<FileManifest>::failure("manifest path must include a filename");
+    std::lock_guard lock(detail::path_mutex(path_));
     try {
         const std::uintmax_t file_size = std::filesystem::file_size(path_);
         if (file_size < kMinimumEncodedSize)

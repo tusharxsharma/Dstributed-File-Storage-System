@@ -4,7 +4,7 @@ A C++20 learning project that grows from a reliable single-node chunk store into
 
 ## Project status
 
-**Phase 1 — Foundation (in progress).** The first milestone establishes the build, interfaces, tests, and design constraints. Distributed features in the roadmap are planned, not implemented yet.
+**Current status — verified through repository Day 7 locally; remote CI is pending.** The repository has a tested C++20 chunk store, bounded-memory transfer path, persistent/checksummed manifests, POSIX manifest publication durability steps, conservative stale-temp recovery, deterministic fault-injection tests, and same-process path serialization. The full 43-test suite passed in an Ubuntu 24.04 Docker container with AddressSanitizer and UndefinedBehaviorSanitizer enabled. Multi-node service, RPC, replication, repair, and operations features remain planned and are not implemented yet.
 
 ## Planned capabilities
 
@@ -33,6 +33,16 @@ ctest --test-dir build --output-on-failure
 
 GoogleTest is fetched by CMake when `BUILD_TESTING` is enabled. The first configure requires network access; use `-DBUILD_TESTING=OFF` for an offline build configuration.
 
+### Build and test with Docker
+
+Docker Desktop with its Linux engine can provide the Ubuntu build environment on Windows:
+
+```powershell
+.\scripts\test-container.ps1
+```
+
+The script builds `Dockerfile.test` and runs CTest in a disposable container. The image enables AddressSanitizer and UndefinedBehaviorSanitizer. Its first build downloads Ubuntu packages and GoogleTest.
+
 ## Repository layout
 
 ```text
@@ -49,4 +59,4 @@ docs/              Architecture, decisions, and roadmap
 3. Make failures observable and test recovery through fault injection.
 4. Do not claim distributed guarantees until replication, recovery, and consistency behaviour are implemented and tested.
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+See the [high-level design](docs/HLD.md), [low-level design](docs/LLD.md), [delivery roadmap](docs/ROADMAP.md), [architecture notes](docs/ARCHITECTURE.md), and dated [learning notes](docs/learning/).

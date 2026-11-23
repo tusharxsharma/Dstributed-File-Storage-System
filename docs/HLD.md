@@ -1,0 +1,101 @@
+# High-Level Design
+
+## Purpose and scope
+
+This project is evolving into a small, interview-ready distributed file storage system. The checked-in implementation currently provides a **single-process local storage library**. This document separates what exists today from the target design so that planned behavior is not mistaken for a current guarantee.
+
+## Current system boundary
+
+```mermaid
+flowchart LR
+    User[Caller / test] --> FT[FileTransfer library]
+    FT --> CS[ChunkStore]
+    FT --> MS[ManifestStore, called explicitly]
+    CS --> Disk[(Local chunk directory)]
+    MS --> Meta[(Local manifest file)]
+```
+
+There is no HTTP or RPC server, CLI, multi-node coordinator, durable catalog, replication, or repair worker yet. `FileTransfer::upload` returns a manifest in memory; callers must persist it with `ManifestStore` if they need to recover the mapping after restart.
+
+## Target deployment shape
+
+The intended deployment is one executable with clear internal boundaries, plus several instances of that executable for a local multi-node demonstration. It does not require microservices or Kubernetes.
+
+```mermaid
+flowchart TB
+    Client[CLI / client] --> API[Node API and request validation]
+    API --> Catalog[Metadata catalog and placement]
+    API --> Transfer[Streaming transfer service]
+    Transfer --> Local[(Local chunk store)]
+    Catalog --> Metadata[(Durable metadata)]
+    Catalog --> RPC[Peer RPC client]
+    RPC <--> Peer[Other storage-node process]
+    Peer --> PeerDisk[(Peer local chunk store)]
+    Monitor[Health, metrics, repair loop] --> Catalog
+    Monitor --> RPC
+```
+
+The catalog owns logical file metadata and placement decisions. Each storage node owns its local chunk bytes and reports health/capacity. Client requests must not claim success until the metadata commit rule for the selected replication policy has been met. The exact rule (for example, all replicas versus a configured quorum) must be implemented and tested before it is documented as a guarantee.
+
+## Main flows
+
+### Upload (current local path)
+
+1. Validate a safe file ID and open the source.
+2. Read at most one 4 MiB buffer at a time.
+3. Derive a deterministic chunk ID from file ID and sequence; calculate per-chunk and whole-file SHA-256.
+4. Write each chunk through a temporary sibling and rename it into place.
+5. Return the ordered manifest. Persist it explicitly with `ManifestStore` when restart recovery is needed.
+
+### Upload (target distributed path)
+
+1. Accept a new file version or idempotency key.
+2. Stream each chunk to its deterministic set of storage nodes and verify node acknowledgements.
+3. Commit file metadata only after the required replica acknowledgements arrive.
+4. Return the committed version and its checksum; expose partial failures for reconciliation rather than publishing an incomplete manifest.
+
+### Download (current local path)
+
+1. Load and validate the manifest.
+2. Read chunks in sequence and verify chunk IDs, lengths, per-chunk digest, and whole-file digest.
+3. Write to a temporary destination and rename only after complete verification.
+
+### Download (target distributed path)
+
+For each chunk, choose a healthy replica, verify the bytes, and try another replica on a recoverable node failure. Keep ordering and whole-file checksum validation at the transfer boundary.
+
+## Data ownership and consistency
+
+- Chunk bytes are owned by storage nodes; logical file names, versions, ordered chunk references, placement, and replica state belong to the metadata catalog.
+- A chunk digest detects accidental corruption; it does not authenticate a writer.
+- The current process-local striped mutex serializes operations for the same path only inside one process. It is not a distributed lock.
+- The current local chunk publication uses rename but does not fsync the chunk or directory. Manifest save requests POSIX file and directory sync in a defined order. Neither is a universal hardware-level power-loss promise.
+- The current upload has no transaction spanning all chunks and manifest publication. A failed upload may leave unreferenced chunk files.
+- Target consistency, versioning, idempotency, replication factor, and failure recovery remain open until implemented and exercised by tests.
+
+## Availability and failure model
+
+The current library returns explicit errors for malformed metadata, missing/corrupt chunks, I/O failures, and publication uncertainty after manifest rename. It assumes the local filesystem remains available. The target system should tolerate one node failure when the configured number of verified replicas remain, and should repair under bounded concurrency. It should not claim availability under correlated disk, network, or metadata-store failure without a corresponding design.
+
+## Scale and resource bounds
+
+- Payload memory is bounded to one 4 MiB input buffer plus the current chunk and bounded read buffers; manifests are separately capped at 64 MiB and 300,000 chunk records.
+- The local path-lock registry is a fixed 257 mutex stripes.
+- The target should bound network buffers, in-flight chunk requests, retry queues, and repair concurrency; backpressure must be explicit.
+- The project targets a reproducible local multi-node demo and a single-node deployment. Large-cluster scheduling, automatic rebalancing, and cloud-scale control planes are out of scope.
+
+## Security boundary
+
+Current chunk/file IDs are restricted to filename-safe characters, and manifest input is size-bounded and checksummed. There is no authentication, authorization, encryption in transit, signed metadata, quota enforcement, or multi-tenant isolation yet. Do not expose the current library directly to an untrusted network.
+
+## Key design decisions
+
+1. Keep payloads on disk as bounded chunks instead of loading a whole file into memory.
+2. Keep the first implementation in C++20 and CMake, with explicit storage interfaces and failure injection.
+3. Introduce networking only after local storage and metadata invariants are clear.
+4. Keep one deployable system with process boundaries for node-to-node communication; avoid a service-per-feature architecture.
+5. Add databases, RPC frameworks, containers, and monitoring only when the milestone has a concrete need and reproducible build path.
+
+## Further detail
+
+See [LLD.md](LLD.md) for current class responsibilities, formats, operations, locking, and failure-state details. See [ARCHITECTURE.md](ARCHITECTURE.md) for the chronological milestone notes and [ROADMAP.md](ROADMAP.md) for delivery status.

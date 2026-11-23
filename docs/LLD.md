@@ -1,0 +1,115 @@
+# Low-Level Design
+
+## Status convention
+
+**Implemented** describes code present in the current worktree or repository history. **Planned** describes the target distributed system and is not an available feature yet. The Day 7 work in the current worktree is still pending a successful build and test run.
+
+## Current modules
+
+| Module | Responsibility | Main source |
+|---|---|---|
+| `Checksum` | SHA-256 helper for bounded buffers | `src/common/checksum.cpp` |
+| `ChunkStore` | Validate chunk IDs, publish one chunk, read and verify it | `src/core/chunk_store.cpp` |
+| `FileTransfer` | Stream source files into chunks and reconstruct verified output | `src/core/file_transfer.cpp` |
+| `ManifestStore` | Encode, validate, durably publish and load file manifests | `src/core/manifest_store.cpp` |
+| Path mutex helper | Provide fixed-size process-wide path stripes | `include/dfs/storage/detail/path_mutex.hpp` (Day 7, verification pending) |
+| `Result<T>` | Return success values or explicit error strings | `include/dfs/common/result.hpp` |
+
+## File and chunk identifiers
+
+- File IDs contain 1–100 ASCII letters, digits, hyphens, or underscores.
+- Chunk IDs are `<file-id>-<zero-based-sequence>` and must fit the chunk store's 128-character safe-ID limit.
+- The maximum chunk payload is 4 MiB. IDs are validated before being used to construct paths, preventing traversal characters from entering the filename.
+- Chunk records contain the 7-byte `DFSCHN1` marker, 64 lowercase hexadecimal SHA-256 characters, then payload bytes.
+
+## Manifest format
+
+Version 1 is a bounded binary encoding with little-endian integers:
+
+1. 8-byte magic `DFSMAN01`.
+2. 16-bit version and 16-bit reserved field.
+3. 64-bit total file size and 32-bit chunk count.
+4. 16-bit file-ID length, file ID, and 64 ASCII digest bytes.
+5. For each ordered chunk: 64-bit sequence, 16-bit ID length, chunk ID, 64-bit size, and 64 ASCII digest bytes.
+6. 64 ASCII hex bytes containing SHA-256 over all preceding encoded bytes.
+
+The loader checks the 64 MiB file bound before allocation; it rejects unsupported versions, malformed fields, invalid IDs/digests, non-contiguous sequences, unexpected chunk IDs, invalid sizes, length/count inconsistencies, trailing/truncated data, and checksum mismatch. The checksum detects accidental corruption but is not a signature.
+
+## Operation sequences and failure guarantees
+
+### `ChunkStore::put(id, bytes)`
+
+1. Validate ID and maximum payload size.
+2. Acquire the mutex stripe for the destination path (Day 7 local work).
+3. Create the root directory, calculate SHA-256, write marker + digest + payload to a sibling temporary file, and flush the stream.
+4. Rename the temporary file to the destination.
+5. Return `ChunkInfo` on success; remove the temporary on detected write/rename failure.
+
+**Guarantee boundary:** publication is atomic where the platform's rename semantics provide it, but the chunk and parent directory are not fsync'd. Cross-process writers do not coordinate. A replacement rename may behave differently across operating systems and needs platform-specific verification.
+
+### `ChunkStore::get(id)`
+
+1. Validate ID and acquire the destination stripe.
+2. Open the chunk, validate the marker, read and bound the payload length, then read the payload.
+3. Recalculate the payload digest and compare it to the stored digest.
+4. Return bytes only when the header and checksum are valid.
+
+### `FileTransfer::upload(source, fileId, store)`
+
+1. Validate file ID, open source, allocate one reusable 4 MiB input buffer, initialize the whole-file SHA-256 state.
+2. Read incrementally; for each non-empty buffer segment, update the whole-file digest, form one chunk vector, compute/persist it using deterministic sequence ID, and append a `ChunkReference`.
+3. Finalize the whole-file digest and return `FileManifest`.
+
+It does not call `ManifestStore::save`. Failure after earlier chunks leaves those chunks behind; no garbage collector currently removes them.
+
+### `FileTransfer::download(manifest, store, destination)`
+
+1. Validate manifest shape and destination filename.
+2. Create destination parent and a temporary sibling file.
+3. For each reference in sequence: fetch chunk, check referenced size and digest, update whole-file digest, and write to temporary output.
+4. Check final whole-file digest; flush and close output.
+5. Rename temporary output to destination only after all checks pass; clean up temporary output on errors.
+
+The operation protects the destination from partial publication, but it does not fsync the output and directory. Temporary name collision across processes is not addressed yet.
+
+### `ManifestStore::save(manifest)`
+
+On POSIX: validate and encode in memory; acquire the path stripe; create a unique sibling temp with `O_EXCL` and mode `0600`; write all bytes (handling short write and `EINTR`); fsync file; close; rename over target; open and fsync parent directory; close. Pre-rename failures preserve the old target when cleanup succeeds. A directory open/fsync failure occurs after rename: the new manifest may be visible but durability is uncertain. Other platforms currently return an explicit unsupported-platform error.
+
+### `ManifestStore::load()` and stale cleanup
+
+`load` acquires the same path stripe as save, bounds the file size, reads exactly that many bytes, rejects a concurrent-size discrepancy, and strictly decodes/checks the manifest. Stale temp cleanup is an explicit POSIX operation scoped to the target's sibling prefix; it requires sufficient age, a valid PID/sequence name, a regular non-symlink file, and a PID that is not alive. It does not run automatically.
+
+## Day 7 concurrency policy (pending verification)
+
+- A fixed array of 257 `std::mutex` stripes is shared process-wide. An absolute lexically normalized path is hashed to one stripe.
+- Same-process operations on an identical normalized path serialize across distinct store objects. Same-chunk writes are last-successful-writer-wins. Same-manifest saves are serialized; readers using `ManifestStore::load` do not overlap same-path publication.
+- Stripe collisions only add contention. The table is bounded, but a slow filesystem call blocks other paths colliding on that stripe.
+- The policy does not coordinate separate processes or hosts, resolve symlink aliases or case-variant Windows path spellings, make a multi-chunk upload atomic, or establish a distributed conflict rule.
+- Lock ordering is currently simple: each operation acquires at most one path stripe and does not acquire another storage path lock while holding it. Preserve this invariant if higher-level operations add locking.
+
+## Target modules (planned)
+
+| Module | Planned responsibility |
+|---|---|
+| File catalog | List, inspect, version, and delete logical files; commit metadata only after required chunk acknowledgements |
+| Node process | Parse config, own local chunk root and node ID, expose health/readiness, stop accepting work before graceful shutdown |
+| Node RPC | Store/read/check chunk requests with bounded message size, deadlines, and explicit error mapping |
+| Placement policy | Deterministically select distinct healthy nodes from a stable node set, with a small configured replication factor |
+| Repair worker | Detect unavailable/corrupt replicas, enqueue bounded retries, restore replication only after checksum verification |
+| CLI | Upload, list, inspect, download, delete, and health commands over the implemented API |
+
+These modules are not present in the current build. Protocol, placement, metadata commit, retry, and delete semantics must be written down and tested before describing the system as distributed.
+
+## Test map
+
+| Test file | Invariants covered |
+|---|---|
+| `tests/unit/checksum_test.cpp` | SHA-256 vectors and empty input |
+| `tests/unit/chunk_store_test.cpp` | Chunk round trip, ID/size rejection, checksum corruption, concurrent same-ID writers |
+| `tests/unit/file_transfer_test.cpp` | Streaming upload/download, file checksum, invalid/corrupt data and publication behavior |
+| `tests/unit/manifest_store_test.cpp` | Format validation, durability/fault injection, recovery, concurrent saves and overlapping reads (Day 7 pending) |
+
+The current GitHub Actions workflow builds with CMake and runs GoogleTest under ASan/UBSan on Ubuntu. It does not yet exercise multiple processes, Windows filesystem replacement semantics, RPC, or a multi-node runtime.
+
+On Windows, `scripts/test-container.ps1` builds the pinned Ubuntu test image from `Dockerfile.test` and runs CTest in a disposable container. The image keeps compiler/build output out of the working tree and enables the same sanitizer flags as CI.

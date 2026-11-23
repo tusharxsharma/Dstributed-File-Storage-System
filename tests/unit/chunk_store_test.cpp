@@ -3,11 +3,15 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <algorithm>
+#include <atomic>
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -77,4 +81,41 @@ TEST_F(ChunkStoreTest, RejectsOversizedChunk) {
     std::vector<std::byte> oversized(dfs::kMaxChunkSizeBytes + 1U);
     const auto saved = store.put("too-large", oversized);
     EXPECT_FALSE(saved);
+}
+
+TEST_F(ChunkStoreTest, ConcurrentSameIdWritesPublishOneCompletePayload) {
+    constexpr std::size_t kWriterCount = 8U;
+    constexpr std::size_t kIterations = 12U;
+    constexpr std::size_t kPayloadSize = 256U * 1024U;
+    std::array<std::vector<std::byte>, kWriterCount> payloads;
+    for (std::size_t writer = 0; writer < kWriterCount; ++writer) {
+        payloads[writer].assign(kPayloadSize, static_cast<std::byte>('A' + writer));
+    }
+
+    std::atomic<bool> start{false};
+    std::atomic<bool> writes_succeeded{true};
+    std::vector<std::thread> writers;
+    writers.reserve(kWriterCount);
+    for (std::size_t writer = 0; writer < kWriterCount; ++writer) {
+        writers.emplace_back([&, writer] {
+            dfs::ChunkStore store(root_);
+            while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+            for (std::size_t iteration = 0; iteration < kIterations; ++iteration) {
+                const auto saved = store.put("shared-chunk", payloads[writer]);
+                if (!saved) writes_succeeded.store(false, std::memory_order_relaxed);
+            }
+        });
+    }
+    start.store(true, std::memory_order_release);
+    for (auto& writer : writers) writer.join();
+
+    ASSERT_TRUE(writes_succeeded.load());
+    const auto loaded = dfs::ChunkStore(root_).get("shared-chunk");
+    ASSERT_TRUE(loaded) << loaded.error();
+    EXPECT_TRUE(std::any_of(payloads.begin(), payloads.end(), [&](const auto& payload) {
+        return payload == loaded.value();
+    }));
+    for (const auto& entry : std::filesystem::directory_iterator(root_)) {
+        EXPECT_FALSE(entry.path().filename().string().starts_with("shared-chunk.chunk.tmp."));
+    }
 }
