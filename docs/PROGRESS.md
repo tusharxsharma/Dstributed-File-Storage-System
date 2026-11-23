@@ -267,3 +267,9 @@ Day 7: define and test same-chunk and same-manifest concurrency semantics, start
 - Pinned Ubuntu 24.04 Docker build passed with ASan/UBSan; CTest passed **57/57** tests in **5.59 seconds**.
 - Health is a point-in-time probe, not background monitoring. A node can fail between probe and write; the PUT acknowledgement still decides whether the chunk write succeeds.
 - Remote GitHub Actions verification remains pending.
+
+### Repair follow-up
+- Added explicit `remote-repair`. The operation verifies a source chunk against manifest size and SHA-256, then restores missing or corrupt copies on the recorded replica set.
+- The operation processes one chunk/node request at a time and returns an error if there is no verified source or an unavailable target; callers can retry after recovery.
+- The three-node integration corrupts a selected copy, repairs it from the healthy copy, then stops the healthy source and proves the repaired copy is readable.
+- Re-ran the full pinned Docker build with ASan/UBSan: **57/57** CTest tests passed in **6.27 seconds**, including rejection when every replica fails the manifest checksum. `git diff --check` remains clean; remote CI is pending.

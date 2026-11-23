@@ -85,8 +85,12 @@ In another terminal, provide a stable node ID and endpoint for each node:
   node-a=127.0.0.1:8081 node-b=127.0.0.1:8082
 ./build/dfsctl ./coordinator remote-delete sample-1 2 \
   node-a=127.0.0.1:8081 node-b=127.0.0.1:8082
+./build/dfsctl ./coordinator remote-repair sample-1 2 \
+  node-a=127.0.0.1:8081 node-b=127.0.0.1:8082
 ```
 
 The coordinator stores manifests under `<coordinator-root>/manifests`; chunk bytes remain on the selected nodes. Placement uses deterministic rendezvous hashing over chunk ID and node ID. The CLI sends each chunk to every selected replica and publishes the file manifest only after all selected writes acknowledge. If a write fails partway, the file is not published but orphan chunks may remain. Download tries the selected replicas in deterministic order and verifies both chunk and whole-file checksums. Delete hides the manifest first, then removes all selected copies; if a node is unavailable, retry delete after it returns to finish from the tombstone.
 
 Before each chunk write, the coordinator probes configured nodes through `/healthz` and selects replicas only from those reporting healthy. The write fails without publishing a manifest when fewer healthy nodes than the replication factor are available. Version 2 manifests persist each chunk's ordered replica node IDs, so later reads and deletes use the recorded assignment rather than recalculating it. Version 1 manifests remain readable and use current deterministic selection as a compatibility fallback. Configure endpoints for every referenced node ID when accessing a file. This is a local multi-process demonstration; `dfsnode` still binds to loopback, has no TLS/authentication, no cross-host deployment mode, and no background health monitoring or automatic repair. Do not expose it on an untrusted network.
+
+`remote-repair` checks each selected chunk against the manifest size and SHA-256, then restores any missing or corrupt selected copy from a verified replica. It fails if no verified source exists or a target remains unavailable; retry after the node returns. Repair processes one chunk at a time and does not run in the background.

@@ -116,7 +116,8 @@ On POSIX: validate and encode in memory; acquire the path stripe; create a uniqu
 - `put_chunk` probes health, computes rendezvous placement over healthy nodes, and sends the chunk sequentially to every selected node. It returns its SHA-256 and ordered node IDs only if every node returns HTTP 201. If fewer healthy nodes than the replication factor are available, it fails before writing that chunk. A later replica failure can leave earlier replicas with orphan chunks. `FileCatalog` does not save the file manifest when `FileTransfer::upload` fails.
 - `get_chunk` uses node IDs persisted in the manifest (or recomputes placement for a version 1 manifest) and tries replicas in order until one returns HTTP 200. The node's `ChunkStore::get` verifies its on-disk checksum; `FileTransfer` then verifies manifest chunk and whole-file checksums. A corrupted or unavailable node can be skipped if another selected replica is good.
 - `remove_chunk` attempts every selected copy and reports failure if any request fails. Since file deletion first writes a tombstone, retrying `remote-delete` after the node returns finishes cleanup.
-- The node endpoint map is supplied with each command. It must contain every node ID referenced by a version 2 manifest; version 1 manifests use current placement as a compatibility fallback. Health is checked only during writes, not monitored in the background. Repair, TLS/authentication, and cross-host deployment are not implemented.
+- `repair_chunk` reads selected replicas until it finds bytes matching the manifest size and SHA-256, then rewrites any missing/corrupt copy. It processes one chunk and one node request at a time; if no valid source exists or a target is unavailable, it returns an error for the caller to retry. It does not change manifest placement or run in the background.
+- The node endpoint map is supplied with each command. It must contain every node ID referenced by a version 2 manifest; version 1 manifests use current placement as a compatibility fallback. Health is checked during writes and explicit repair, not monitored in the background. TLS/authentication and cross-host deployment are not implemented.
 
 ## Target modules (planned)
 
@@ -125,8 +126,8 @@ On POSIX: validate and encode in memory; acquire the path stripe; create a uniqu
 | Storage-node file service | Extend the current chunk API with a bounded logical-file API and readiness/draining states |
 | Node RPC | Store/read/check chunk requests with bounded message size, deadlines, and explicit error mapping |
 | Placement coordinator | Probe `/healthz` before writes, invoke the selector over healthy nodes, persist assignments, and enforce the replication acknowledgement rule; continuous health tracking remains future work |
-| Repair worker | Future: detect unavailable/corrupt replicas and restore copies only after checksum verification |
-| Distributed client commands | Remote upload/list/inspect/download/delete are implemented; explicit repair and health-report commands remain planned |
+| Repair workflow | `remote-repair` verifies a source against manifest size/SHA-256 and restores selected missing/corrupt copies sequentially; retry is explicit |
+| Distributed client commands | Remote upload/list/inspect/download/delete/repair are implemented; background health and repair remain planned |
 
 The local chunk API and a static-membership file coordinator are present. The current remote workflow is an interview/demo prototype, not a secure production distributed service. Remaining modules include background health monitoring, a remote metadata API, bounded repair, authentication/TLS, and cross-host deployment.
 
@@ -142,7 +143,7 @@ The local chunk API and a static-membership file coordinator are present. The cu
 | `tests/unit/placement_policy_test.cpp` | Deterministic ranking, distinct replicas and invalid membership/factor rejection |
 | `tests/integration/cli_lifecycle.cmake` | End-to-end CLI upload/list/inspect/download/checksum/delete flow |
 | `tests/integration/node_api_lifecycle.sh` | Node health, chunk PUT/GET/DELETE, invalid-ID handling and graceful shutdown |
-| `tests/integration/distributed_file_lifecycle.sh` | Three-node health-aware placement, insufficient-health rejection, read failover and tombstone delete retry |
+| `tests/integration/distributed_file_lifecycle.sh` | Three-node health-aware placement, insufficient-health rejection, checksum-verified repair, read failover and tombstone delete retry |
 
 The current GitHub Actions workflow builds with CMake and runs CTest under ASan/UBSan on Ubuntu, including a local two-process multi-node scenario. It does not exercise cross-host networking, authentication/TLS, Windows filesystem replacement semantics, automatic repair, or production-scale load.
 

@@ -105,6 +105,18 @@ printf 'corrupt' >>"$NODE_A_ROOT/chunks/failover-file-0.chunk"
 "$CLI" "$COORDINATOR_ROOT" remote-download "failover-file" "$RESTORED" 2 "${NODES[@]}"
 cmp "$SOURCE" "$RESTORED"
 
+# Repair verifies the surviving copy against the manifest and restores the
+# corrupted selected replica. Prove the restored copy is readable alone.
+"$CLI" "$COORDINATOR_ROOT" remote-repair "failover-file" 2 "${NODES[@]}"
+stop_node "$PID_B"
+wait "$PID_B" || true
+PID_B=
+"$CLI" "$COORDINATOR_ROOT" remote-download "failover-file" "$RESTORED" 2 "${NODES[@]}"
+cmp "$SOURCE" "$RESTORED"
+"$NODE" "$NODE_B_ROOT" "$PORT_B" >"$LOG_B" 2>&1 &
+PID_B=$!
+wait_health "$PORT_B" || { echo "node B did not become healthy after repair test" >&2; cat "$LOG_B" >&2; exit 1; }
+
 # A missing selected node must not prevent reads while another replica survives.
 stop_node "$PID_A"
 wait "$PID_A" || true
@@ -129,6 +141,23 @@ PID_A=$!
 wait_health "$PORT_A" || { echo "restarted node A did not become healthy" >&2; cat "$LOG_A" >&2; exit 1; }
 "$CLI" "$COORDINATOR_ROOT" remote-delete "failover-file" 2 "${NODES[@]}"
 [[ "$("$CLI" "$COORDINATOR_ROOT" remote-list)" == "no files" ]]
+
+# Repair must not copy data when no replica satisfies the manifest checksum.
+printf 'unrecoverable-payload' >"$ROOT/unrecoverable.bin"
+"$CLI" "$COORDINATOR_ROOT" remote-upload "$ROOT/unrecoverable.bin" "unrecoverable" 2 "${NODES[@]}"
+printf 'corrupt' >>"$NODE_A_ROOT/chunks/unrecoverable-0.chunk"
+printf 'corrupt' >>"$NODE_B_ROOT/chunks/unrecoverable-0.chunk"
+if "$CLI" "$COORDINATOR_ROOT" remote-repair "unrecoverable" 2 "${NODES[@]}" \
+        >"$ROOT/unrecoverable-repair.out" 2>"$ROOT/unrecoverable-repair.err"; then
+    echo "repair unexpectedly accepted data when no replica matched the manifest" >&2
+    exit 1
+fi
+grep -q 'no replica matching the manifest size and checksum' "$ROOT/unrecoverable-repair.err" || {
+    echo "repair failed for an unexpected reason" >&2
+    cat "$ROOT/unrecoverable-repair.err" >&2
+    exit 1
+}
+"$CLI" "$COORDINATOR_ROOT" remote-delete "unrecoverable" 2 "${NODES[@]}"
 
 # Upload probes health and chooses the two live members, rather than failing on
 # a down member that would have ranked inside the replication set.
@@ -168,4 +197,4 @@ PID_B=
 "$CLI" "$COORDINATOR_ROOT" remote-download "health-aware" "$ROOT/health-aware-restored.bin" 2 "${ALL_NODES[@]}"
 cmp "$ROOT/health-aware.bin" "$ROOT/health-aware-restored.bin"
 
-echo "three-node health-aware placement, replica failover, and resumable delete passed"
+echo "three-node health-aware placement, explicit replica repair, failover, and resumable delete passed"

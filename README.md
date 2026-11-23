@@ -38,7 +38,7 @@ The build creates `dfsctl`, a local catalog CLI. Its commands and storage behavi
 
 On UNIX builds, CMake also creates `dfsnode`, a loopback-only process for health and bounded chunk operations. See the [API guide](docs/API.md) before running it.
 
-UNIX builds also support `remote-upload`, `remote-list`, `remote-inspect`, `remote-download`, and `remote-delete`. These commands use the coordinator's local manifest catalog and the node list supplied on each command. See [docs/API.md](docs/API.md) for the two-node walkthrough and placement limitations.
+UNIX builds also support `remote-upload`, `remote-list`, `remote-inspect`, `remote-download`, `remote-delete`, and explicit `remote-repair`. These commands use the coordinator's local manifest catalog and the node list supplied on each command. See [docs/API.md](docs/API.md) for the multi-node walkthrough and placement limitations.
 
 ### Build and test with Docker
 

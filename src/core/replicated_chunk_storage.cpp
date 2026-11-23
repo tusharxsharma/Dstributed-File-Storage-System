@@ -305,4 +305,55 @@ Result<void> ReplicatedChunkStorage::remove_chunk(
     return Result<void>::success();
 }
 
+Result<void> ReplicatedChunkStorage::repair_chunk(
+    const std::string& chunk_id, const std::vector<std::string>& replica_node_ids,
+    std::uint64_t expected_size_bytes, const std::string& expected_sha256) const {
+    if (!safe_chunk_id(chunk_id))
+        return Result<void>::failure("chunk id contains unsafe filename characters");
+    if (expected_size_bytes == 0U || expected_size_bytes > kMaxChunkSizeBytes)
+        return Result<void>::failure("repair reference contains an invalid chunk size");
+    const auto selected = resolve_nodes(nodes_, replica_node_ids, chunk_id, replication_factor_);
+    if (!selected) return Result<void>::failure(selected.error());
+
+    std::vector<std::byte> verified_source;
+    std::unordered_set<std::string> healthy_replicas;
+    for (const auto& node : selected.value()) {
+        const auto loaded = request(node, "GET", chunk_id);
+        if (!loaded || loaded.value().status != 200) continue;
+        if (loaded.value().body.size() != expected_size_bytes) continue;
+        std::vector<std::byte> payload(loaded.value().body.size());
+        for (std::size_t index = 0; index < payload.size(); ++index)
+            payload[index] = static_cast<std::byte>(
+                static_cast<unsigned char>(loaded.value().body[index]));
+        if (Checksum::sha256(payload) != expected_sha256) continue;
+        healthy_replicas.insert(node.node_id);
+        if (verified_source.empty()) verified_source = std::move(payload);
+    }
+    if (verified_source.empty())
+        return Result<void>::failure(
+            "repair found no replica matching the manifest size and checksum");
+
+    const char* source = reinterpret_cast<const char*>(verified_source.data());
+    const std::string_view bytes(source, verified_source.size());
+    std::string failures;
+    for (const auto& node : selected.value()) {
+        if (healthy_replicas.contains(node.node_id)) continue;
+        const auto health = request(node, "GET", "");
+        if (!health || health.value().status != 200 ||
+            health.value().body.find("\"status\":\"ok\"") == std::string::npos) {
+            if (!failures.empty()) failures += "; ";
+            failures += node.node_id + " is unavailable for repair";
+            continue;
+        }
+        const auto stored = request(node, "PUT", chunk_id, bytes);
+        if (!stored || stored.value().status != 201) {
+            if (!failures.empty()) failures += "; ";
+            failures += node.node_id + (stored ? " returned HTTP " +
+                std::to_string(stored.value().status) : " failed: " + stored.error());
+        }
+    }
+    if (!failures.empty()) return Result<void>::failure("chunk repair incomplete: " + failures);
+    return Result<void>::success();
+}
+
 } // namespace dfs

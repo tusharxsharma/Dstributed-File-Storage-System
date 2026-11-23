@@ -14,7 +14,7 @@ The scheduled project goal is November 29, 2026. Each session must finish a cohe
 | 6 | Verified locally; remote CI pending | Metadata and user interface | Persistent local catalog plus CLI for upload, list/inspect, download and delete; document lifecycle and consistency limits |
 | 7 | Verified locally; remote CI pending | Storage-node process | Add a UNIX loopback node process with catalog health, bounded chunk PUT/GET/DELETE, and graceful shutdown |
 | 8 | Verified locally; remote CI pending | Node API and placement | Multi-process coordinator uses rendezvous placement, persists per-chunk replica IDs in manifest v2, reads v1 manifests compatibly, requires all selected replica acknowledgements, and handles read failover and retryable deletes |
-| 9 | In progress | Failure handling | Probe node health during writes, define insufficient-healthy-node behavior, then implement bounded repair/retry behavior and idempotency where scope permits |
+| 9 | In progress | Failure handling | Probe node health during writes; provide explicit bounded checksum-verified repair and retry behavior; define remaining failure limits |
 | 10 | Planned | Operations and final validation | Repeatable multi-node local demo, logs/metrics, deployment instructions, benchmarks with stated workload, final architecture/LLD review and full verification |
 
 ## Current repository state

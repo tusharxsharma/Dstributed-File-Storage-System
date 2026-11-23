@@ -4,6 +4,7 @@
 #include "dfs/storage/placement_policy.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,11 @@ public:
     [[nodiscard]] Result<void> remove_chunk(
         const std::string& chunk_id,
         const std::vector<std::string>& replica_node_ids = {}) const override;
+    [[nodiscard]] Result<void> repair_chunk(
+        const std::string& chunk_id,
+        const std::vector<std::string>& replica_node_ids,
+        std::uint64_t expected_size_bytes,
+        const std::string& expected_sha256) const;
 
 private:
     std::vector<StorageNode> nodes_;

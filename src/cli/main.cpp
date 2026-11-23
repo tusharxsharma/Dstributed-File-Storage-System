@@ -22,7 +22,8 @@ void print_usage(std::ostream& output) {
     output <<
               "  remote-upload <source-file> <file-id> <replicas> <node-id=host:port>...\n"
               "  remote-download <file-id> <destination-file> <replicas> <node-id=host:port>...\n"
-              "  remote-delete <file-id> <replicas> <node-id=host:port>...\n";
+              "  remote-delete <file-id> <replicas> <node-id=host:port>...\n"
+              "  remote-repair <file-id> <replicas> <node-id=host:port>...\n";
 #endif
     output << "  remote-list\n"
               "  remote-inspect <file-id>\n";
@@ -104,6 +105,22 @@ int main(int argc, char** argv) {
         const auto removed = remote_catalog.remove_file(argv[3]);
         if (!removed) return report_error(removed.error());
         std::cout << "deleted " << argv[3] << " from replicas\n";
+        return 0;
+    }
+    if (command == "remote-repair" && argc >= 7) {
+        const auto storage = make_remote_storage(argc, argv, 4, 5);
+        if (!storage) return report_error("invalid replica count or node list");
+        const auto replicated = std::dynamic_pointer_cast<const dfs::ReplicatedChunkStorage>(storage);
+        if (!replicated) return report_error("repair requires replicated chunk storage");
+        const auto manifest = catalog.inspect(argv[3]);
+        if (!manifest) return report_error(manifest.error());
+        for (const auto& chunk : manifest.value().chunks) {
+            const auto repaired = replicated->repair_chunk(
+                chunk.chunk_id, chunk.replica_node_ids, chunk.size_bytes, chunk.sha256);
+            if (!repaired) return report_error(chunk.chunk_id + ": " + repaired.error());
+        }
+        std::cout << "verified replica set for " << argv[3] << " across "
+                  << manifest.value().chunks.size() << " chunks\n";
         return 0;
     }
 #endif
