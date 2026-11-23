@@ -22,4 +22,9 @@ Testing/
 # Local runtime data
 /data/
 /storage/
+/node-data/
+/node-a/
+/node-b/
+/node-c/
+/coordinator/
 *.log
