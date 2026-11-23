@@ -15,6 +15,7 @@
 | `FileCatalog` | Persistent local upload/list/inspect/download/delete workflow | `src/core/file_catalog.cpp` |
 | `dfsctl` | CLI front-end for local catalog operations | `src/cli/main.cpp` |
 | `dfsnode` | POSIX loopback HTTP process; catalog health plus bounded chunk PUT/GET/DELETE | `src/node/main.cpp` |
+| `PlacementPolicy` | Deterministic rendezvous-hash candidate selection over a supplied node snapshot | `src/core/placement_policy.cpp` |
 | Path mutex helper | Provide fixed-size process-wide path stripes | `include/dfs/storage/detail/path_mutex.hpp` (Day 7, locally verified) |
 | `Result<T>` | Return success values or explicit error strings | `include/dfs/common/result.hpp` |
 
@@ -102,13 +103,17 @@ On POSIX: validate and encode in memory; acquire the path stripe; create a uniqu
 - This lock is process-local. Separate processes using the same data root are unsupported concurrently.
 - `dfsnode` is built on UNIX platforms, binds to `127.0.0.1`, and handles one HTTP request at a time. It limits headers to 8 KiB, chunk bodies to 4 MiB, and socket reads to two seconds. `/healthz` checks catalog listing; `PUT/GET/DELETE /v1/chunks/<id>` use ChunkStore, whose GET verifies stored checksums. SIGINT/SIGTERM close the listener and stop the loop. There is no remote manifest/catalog API, authentication, TLS, cross-process locking, or replication.
 
+## Placement candidate ranking
+
+`PlacementPolicy::select_replicas(chunk_id, healthy_nodes, replication_factor)` computes SHA-256 over `node_id`, a NUL separator, and `chunk_id`, then sorts candidates by descending digest, with node ID as a deterministic tie-break. It returns the first `replication_factor` distinct nodes. Input node order does not affect the result. The caller must supply a health-filtered membership snapshot and a factor from 1 through the number of nodes. This class does not discover health, call `dfsnode`, persist assignments, write replica bytes, or retry failures; those belong to a future coordinator.
+
 ## Target modules (planned)
 
 | Module | Planned responsibility |
 |---|---|
 | Storage-node file service | Extend the current chunk API with a bounded logical-file API and readiness/draining states |
 | Node RPC | Store/read/check chunk requests with bounded message size, deadlines, and explicit error mapping |
-| Placement policy | Deterministically select distinct healthy nodes from a stable node set, with a small configured replication factor |
+| Placement coordinator | Discover/track node health, invoke the selector during writes, persist assignments, and enforce the replication acknowledgement rule |
 | Repair worker | Detect unavailable/corrupt replicas, enqueue bounded retries, restore replication only after checksum verification |
 | Distributed client commands | Add remote upload, list, inspect, download, delete, and health commands after the service/API contract is implemented |
 
@@ -123,6 +128,7 @@ The local chunk process is present, but the file-service and distributed modules
 | `tests/unit/file_transfer_test.cpp` | Streaming upload/download, file checksum, invalid/corrupt data and publication behavior |
 | `tests/unit/manifest_store_test.cpp` | Format validation, durability/fault injection, recovery, concurrent saves and overlapping reads |
 | `tests/unit/file_catalog_test.cpp` | Catalog persistence, ordering, ID validation, delete and tombstone recovery |
+| `tests/unit/placement_policy_test.cpp` | Deterministic ranking, distinct replicas and invalid membership/factor rejection |
 | `tests/integration/cli_lifecycle.cmake` | End-to-end CLI upload/list/inspect/download/checksum/delete flow |
 | `tests/integration/node_api_lifecycle.sh` | Node health, chunk PUT/GET/DELETE, invalid-ID handling and graceful shutdown |
 

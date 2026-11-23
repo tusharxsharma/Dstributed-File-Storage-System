@@ -25,6 +25,7 @@ add_library(dfs_core
     src/core/file_catalog.cpp
     src/core/file_transfer.cpp
     src/core/manifest_store.cpp
+    src/core/placement_policy.cpp
     src/common/checksum.cpp
 )
 target_include_directories(dfs_core PUBLIC include)
@@ -67,6 +68,7 @@ if(BUILD_TESTING)
         tests/unit/file_catalog_test.cpp
         tests/unit/file_transfer_test.cpp
         tests/unit/manifest_store_test.cpp
+        tests/unit/placement_policy_test.cpp
     )
     target_link_libraries(dfs_tests PRIVATE dfs_core GTest::gtest_main)
     include(GoogleTest)

@@ -4,7 +4,7 @@ A C++20 learning project that grows from a reliable single-node chunk store into
 
 ## Project status
 
-**Current status — local catalog/CLI and loopback node chunk API; remote CI is pending.** The repository has a tested C++20 chunk store, bounded-memory transfer path, persistent/checksummed manifests, POSIX manifest publication durability steps, conservative stale-temp recovery, deterministic fault-injection tests, same-process path serialization, a local catalog/CLI with resumable deletion cleanup, and a POSIX `dfsnode` process with health and bounded chunk routes. All 51 CTest tests passed in an Ubuntu 24.04 Docker container with AddressSanitizer and UndefinedBehaviorSanitizer enabled. File-level remote API, authentication, multi-node placement, replication, repair, and operations features remain planned and are not implemented yet.
+**Current status — local catalog/CLI, loopback node chunk API, and placement selector prototype; remote CI is pending.** The repository has a tested C++20 chunk store, bounded-memory transfer path, persistent/checksummed manifests, POSIX manifest publication durability steps, conservative stale-temp recovery, deterministic fault-injection tests, same-process path serialization, a local catalog/CLI with resumable deletion cleanup, a POSIX `dfsnode` process with health and bounded chunk routes, and deterministic rendezvous-hash replica candidate selection. All 54 CTest tests passed in an Ubuntu 24.04 Docker container with AddressSanitizer and UndefinedBehaviorSanitizer enabled. The selector is not integrated into writes; file-level remote API, node discovery, replication, repair, and deployment features remain incomplete.
 
 ## Planned capabilities
 

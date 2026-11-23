@@ -2,7 +2,21 @@
 
 ## Delivery schedule status (November 23, 2026)
 
-The ten-session delivery plan treats repository milestones 1–6 as work completed in delivery sessions 1–4, matching the user's schedule count while preserving the dated engineering history below. Three delivery sessions remain through the November 29, 2026 goal. Repository milestones Day 7 (local concurrency), Day 8 (catalog/CLI), and Day 9 (node process/chunk API) are verified locally. Do not renumber or rewrite the earlier dated notes to force the two numbering systems to match.
+The ten-session delivery plan treats repository milestones 1–6 as work completed in delivery sessions 1–4, matching the user's schedule count while preserving the dated engineering history below. Three delivery sessions remain through the November 29, 2026 goal, including the current RPC/coordinator session. Repository milestones Day 7 (local concurrency), Day 8 (catalog/CLI), and Day 9 (node process/chunk API) are verified locally; deterministic placement selection is implemented and locally tested as delivery session 8. Do not renumber or rewrite the earlier dated notes to force the two numbering systems to match.
+
+## 2026-11-23 — Delivery Day 8: deterministic replica candidate selection
+
+### Implemented for review
+- Added `PlacementPolicy`, which uses SHA-256 rendezvous hashing over `(node_id, chunk_id)` to rank a supplied healthy-node snapshot and select a requested number of distinct nodes.
+- Validates empty chunk IDs, empty node IDs/endpoints, duplicate node IDs, no available nodes, and replication factors outside the current membership size.
+- Added deterministic-order and invalid-membership unit tests.
+
+### Verification
+- Ran `scripts/test-container.ps1` with ASan/UBSan; configure and build passed and CTest passed **54/54** tests in **4.88 seconds**.
+- The selector is a library primitive only. It does not discover node health, perform network writes, persist placement, or repair replicas. The node chunk API remains loopback-only.
+
+### Next milestone
+Integrate node membership and remote chunk transfer into a small coordinator path, then exercise placement and replicated reads/writes across separate node processes before claiming distributed behavior.
 
 ## 2026-11-23 — Repository Day 9: node process and bounded chunk API
 

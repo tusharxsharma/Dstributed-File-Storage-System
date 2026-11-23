@@ -93,3 +93,7 @@ Delete first renames the manifest to a `.deleting` tombstone, then removes refer
 ## Day 9: local node process and chunk API
 
 The UNIX `dfsnode` executable owns a `FileCatalog` and `ChunkStore`, listening on `127.0.0.1` for `/healthz` and `PUT/GET/DELETE /v1/chunks/<id>`. Chunk bodies are bounded to 4 MiB, headers to 8 KiB, and GET validates the stored checksum. It exits its accept loop on SIGINT/SIGTERM. The server is sequential and local-only; there is no authentication/TLS, remote file catalog, placement, replication, or cross-process coordination. A distributed file API, readiness/draining policy, and node identity remain future design work.
+
+## Delivery Day 8: rendezvous placement selector prototype
+
+`PlacementPolicy` ranks a supplied node snapshot using SHA-256 rendezvous scores over `(node_id, chunk_id)` and chooses the requested number of distinct candidates. This is deterministic independent of input order and is unit-tested. It is not called by `FileCatalog` or `dfsnode`: the project still has no node discovery, remote chunk client, replica writes, persisted assignment, quorum rule, or repair loop. Keep this boundary explicit until an end-to-end multi-node scenario exercises those behaviors.
