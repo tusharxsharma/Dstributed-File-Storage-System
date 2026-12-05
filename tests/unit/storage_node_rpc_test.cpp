@@ -1,5 +1,7 @@
 #include "dfs/service/storage_node_rpc.hpp"
 
+#include "dfs/common/checksum.hpp"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -9,6 +11,11 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 namespace {
 class StorageNodeRpcTest : public ::testing::Test {
@@ -34,6 +41,7 @@ protected:
             data[i] = static_cast<std::byte>(static_cast<unsigned char>(value[i]));
         return data;
     }
+    static std::string id_of(const std::string& value) { return dfs::Checksum::sha256(bytes(value)); }
     dfs::Result<dfs::StorageNodeEndpoint> add_node(const std::string& id) {
         nodes_.push_back(std::make_unique<dfs::StorageNode>(
             dfs::StorageNodeConfig{id, root_ / id, 1024U}));
@@ -53,8 +61,8 @@ TEST_F(StorageNodeRpcTest, PutGetAndStatusAcrossTcp) {
     ASSERT_TRUE(result) << result.error();
     const auto endpoint = result.value();
     dfs::StorageNodeRpcClient client(endpoint);
-    ASSERT_TRUE(client.put_chunk("rpc-chunk", bytes("hello")));
-    const auto fetched = client.get_chunk("rpc-chunk");
+    ASSERT_TRUE(client.put_chunk(id_of("hello"), bytes("hello")));
+    const auto fetched = client.get_chunk(id_of("hello"));
     ASSERT_TRUE(fetched) << fetched.error();
     EXPECT_EQ(fetched.value(), bytes("hello"));
     const auto status = client.status();
@@ -73,7 +81,7 @@ TEST_F(StorageNodeRpcTest, ReplicationStoresOnDistinctSelectedNodes) {
     ASSERT_TRUE(cr) << cr.error();
     const auto a = ar.value(), b = br.value(), c = cr.value();
     dfs::DistributedChunkService cluster({a, b, c}, 2U);
-    const auto stored = cluster.put_chunk("replicated", bytes("payload"));
+    const auto stored = cluster.put_chunk(id_of("payload"), bytes("payload"));
     ASSERT_TRUE(stored) << stored.error();
     ASSERT_EQ(stored.value().replica_node_ids.size(), 2U);
     EXPECT_NE(stored.value().replica_node_ids[0], stored.value().replica_node_ids[1]);
@@ -82,7 +90,7 @@ TEST_F(StorageNodeRpcTest, ReplicationStoresOnDistinctSelectedNodes) {
             return node->config().node_id == id;
         });
         ASSERT_NE(found, nodes_.end());
-        const auto fetched = (*found)->get_chunk("replicated");
+        const auto fetched = (*found)->get_chunk(id_of("payload"));
         ASSERT_TRUE(fetched) << fetched.error();
         EXPECT_EQ(fetched.value(), bytes("payload"));
     }
@@ -97,10 +105,10 @@ TEST_F(StorageNodeRpcTest, RetrievalFallsBackToSecondReplicaWhenFirstIsStopped) 
     ASSERT_TRUE(cr) << cr.error();
     const auto a = ar.value(), b = br.value(), c = cr.value();
     dfs::DistributedChunkService cluster({a, b, c}, 2U);
-    const auto targets = cluster.placement("fallback");
+    const auto targets = cluster.placement(id_of("recoverable"));
     ASSERT_TRUE(targets) << targets.error();
     ASSERT_EQ(targets.value().size(), 2U);
-    ASSERT_TRUE(cluster.put_chunk("fallback", bytes("recoverable")));
+    ASSERT_TRUE(cluster.put_chunk(id_of("recoverable"), bytes("recoverable")));
     const auto first = targets.value().front().node_id;
     for (std::size_t i = 0; i < nodes_.size(); ++i) {
         if (nodes_[i]->config().node_id == first) {
@@ -108,7 +116,7 @@ TEST_F(StorageNodeRpcTest, RetrievalFallsBackToSecondReplicaWhenFirstIsStopped) 
             break;
         }
     }
-    const auto fetched = cluster.get_chunk("fallback");
+    const auto fetched = cluster.get_chunk(id_of("recoverable"));
     ASSERT_TRUE(fetched) << fetched.error();
     EXPECT_EQ(fetched.value(), bytes("recoverable"));
 }
@@ -118,10 +126,10 @@ TEST_F(StorageNodeRpcTest, RejectsInvalidReplicationFactorAndOversizedChunks) {
     ASSERT_TRUE(result) << result.error();
     const auto a = result.value();
     dfs::DistributedChunkService invalid({a}, 2U);
-    EXPECT_FALSE(invalid.placement("id"));
+    EXPECT_FALSE(invalid.placement(id_of("x")));
     dfs::DistributedChunkService valid({a}, 1U);
     std::vector<std::byte> oversized(dfs::kMaxChunkSizeBytes + 1U);
-    EXPECT_FALSE(valid.put_chunk("id", oversized));
+    EXPECT_FALSE(valid.put_chunk(dfs::Checksum::sha256(oversized), oversized));
 }
 
 TEST_F(StorageNodeRpcTest, InvalidIdsAndMissingChunksArePropagated) {
@@ -130,6 +138,29 @@ TEST_F(StorageNodeRpcTest, InvalidIdsAndMissingChunksArePropagated) {
     const auto a = result.value();
     dfs::StorageNodeRpcClient client(a);
     EXPECT_FALSE(client.put_chunk("../bad", bytes("x")));
-    EXPECT_FALSE(client.get_chunk("missing"));
+    EXPECT_FALSE(client.get_chunk(id_of("missing")));
+}
+
+TEST_F(StorageNodeRpcTest, IdleConnectionDoesNotBlockOtherClients) {
+    const auto result = add_node("node-a");
+    ASSERT_TRUE(result) << result.error();
+    const auto endpoint = result.value();
+
+    // A client that connects and never sends a request.
+    const int idle = ::socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GE(idle, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(endpoint.port);
+    ASSERT_EQ(::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr), 1);
+    ASSERT_EQ(::connect(idle, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+
+    dfs::StorageNodeRpcClient client(endpoint);
+    const auto stored = client.put_chunk(id_of("not blocked"), bytes("not blocked"));
+    EXPECT_TRUE(stored) << stored.error();
+    const auto fetched = client.get_chunk(id_of("not blocked"));
+    ASSERT_TRUE(fetched) << fetched.error();
+    EXPECT_EQ(fetched.value(), bytes("not blocked"));
+    ::close(idle);
 }
 } // namespace

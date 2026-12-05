@@ -4,6 +4,9 @@
 #include "dfs/service/storage_node.hpp"
 
 #include <atomic>
+#include <condition_variable>
+#include <cstddef>
+#include <mutex>
 #include <cstdint>
 #include <string>
 #include <thread>
@@ -32,6 +35,7 @@ public:
 
 private:
     void run_loop(int listener) noexcept;
+    void serve_client(int client) noexcept;
     void handle_connection(int client) noexcept;
 
     StorageNode& node_;
@@ -42,6 +46,11 @@ private:
     std::atomic_bool running_{false};
     int listener_fd_{-1};
     std::thread worker_;
+    // Each accepted connection is served on its own thread, so one slow or idle
+    // client cannot block the node. The count is bounded; stop() waits for it to reach zero.
+    std::mutex connections_mutex_;
+    std::condition_variable connections_idle_;
+    std::size_t active_connections_{0};
 };
 
 class StorageNodeRpcClient {
@@ -49,8 +58,7 @@ public:
     explicit StorageNodeRpcClient(StorageNodeEndpoint endpoint);
     [[nodiscard]] Result<void> put_chunk(
         const std::string& chunk_id, const std::vector<std::byte>& data) const;
-    [[nodiscard]] Result<void> repair_put_chunk(
-        const std::string& chunk_id, const std::vector<std::byte>& data) const;
+    // Fails unless the received bytes hash to chunk_id.
     [[nodiscard]] Result<std::vector<std::byte>> get_chunk(
         const std::string& chunk_id) const;
     [[nodiscard]] Result<StorageNodeStatus> status() const;
@@ -86,7 +94,7 @@ private:
 };
 
 
-enum class ReplicaHealth { healthy, missing, unavailable, corrupt, divergent, repair_failed };
+enum class ReplicaHealth { healthy, missing, unavailable, corrupt, repair_failed };
 struct ReplicaObservation {
     std::string node_id;
     ReplicaHealth health{ReplicaHealth::unavailable};
