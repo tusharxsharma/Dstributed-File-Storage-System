@@ -56,10 +56,6 @@ bool valid_digest(std::string_view digest) {
     return true;
 }
 
-std::string expected_chunk_id(std::string_view file_id, std::uint64_t sequence) {
-    return std::string(file_id) + "-" + std::to_string(sequence);
-}
-
 Result<void> validate_manifest(const FileManifest& manifest) {
     if (!valid_id(manifest.file_id, 100U))
         return Result<void>::failure("manifest contains an invalid file id");
@@ -78,9 +74,8 @@ Result<void> validate_manifest(const FileManifest& manifest) {
         const auto sequence = static_cast<std::uint64_t>(index);
         if (chunk.sequence != sequence)
             return Result<void>::failure("manifest chunk sequence is not contiguous");
-        if (!valid_id(chunk.chunk_id, 128U) ||
-            chunk.chunk_id != expected_chunk_id(manifest.file_id, sequence))
-            return Result<void>::failure("manifest chunk id does not match its file and sequence");
+        if (!valid_id(chunk.chunk_id, 128U) || chunk.chunk_id != chunk.sha256)
+            return Result<void>::failure("manifest chunk id is not the chunk's SHA-256");
         if (chunk.size_bytes == 0U || chunk.size_bytes > kMaxChunkSizeBytes)
             return Result<void>::failure("manifest contains an invalid chunk size");
         if (!valid_digest(chunk.sha256))

@@ -1,5 +1,7 @@
 #include "dfs/service/storage_node_rpc.hpp"
 
+#include "dfs/common/checksum.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -24,8 +26,9 @@ constexpr std::size_t kMaxFrameBytes = kMaxChunkSizeBytes + 256U;
 constexpr std::uint8_t kPut = 1U;
 constexpr std::uint8_t kGet = 2U;
 constexpr std::uint8_t kStatus = 3U;
-constexpr std::uint8_t kRepairPut = 4U;
 constexpr std::uint8_t kSuccess = 1U;
+constexpr std::size_t kMaxConcurrentConnections = 32U;
+constexpr time_t kServerIoTimeoutSeconds = 5;
 constexpr std::uint8_t kFailure = 0U;
 
 void append_u16(std::vector<std::byte>& out, std::uint16_t value) {
@@ -42,8 +45,9 @@ void append_u64(std::vector<std::byte>& out, std::uint64_t value) {
 }
 bool read_u16(const std::vector<std::byte>& data, std::size_t& offset, std::uint16_t& value) {
     if (offset + 2U > data.size()) return false;
-    value = (static_cast<std::uint16_t>(std::to_integer<unsigned char>(data[offset])) << 8U) |
-            static_cast<std::uint16_t>(std::to_integer<unsigned char>(data[offset + 1U]));
+    value = static_cast<std::uint16_t>(
+        (static_cast<unsigned>(std::to_integer<unsigned char>(data[offset])) << 8U) |
+        static_cast<unsigned>(std::to_integer<unsigned char>(data[offset + 1U])));
     offset += 2U;
     return true;
 }
@@ -203,6 +207,8 @@ void StorageNodeRpcServer::stop() noexcept {
         (void)::close(listener);
     }
     if (worker_.joinable()) worker_.join();
+    std::unique_lock lock(connections_mutex_);
+    connections_idle_.wait(lock, [this] { return active_connections_ == 0U; });
     running_.store(false);
 #endif
 }
@@ -215,12 +221,49 @@ void StorageNodeRpcServer::run_loop(int listener) noexcept {
             if (errno == EINTR) continue;
             break;
         }
-        handle_connection(client);
-        (void)::close(client);
+        timeval timeout{kServerIoTimeoutSeconds, 0};
+        (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        (void)setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        bool admitted = false;
+        {
+            std::lock_guard lock(connections_mutex_);
+            if (active_connections_ < kMaxConcurrentConnections) {
+                ++active_connections_;
+                admitted = true;
+            }
+        }
+        if (!admitted) {
+            send_error(client, "server busy: too many concurrent connections");
+            (void)::close(client);
+            continue;
+        }
+        try {
+            std::thread(&StorageNodeRpcServer::serve_client, this, client).detach();
+        } catch (const std::exception&) {
+            send_error(client, "server could not start a connection handler");
+            (void)::close(client);
+            std::lock_guard lock(connections_mutex_);
+            --active_connections_;
+            connections_idle_.notify_all();
+        }
     }
     running_.store(false);
 #else
     (void)listener;
+#endif
+}
+
+void StorageNodeRpcServer::serve_client(int client) noexcept {
+#if !defined(_WIN32)
+    handle_connection(client);
+    (void)::close(client);
+    std::unique_lock lock(connections_mutex_);
+    --active_connections_;
+    // Notifies only after this thread's locals are destroyed, so stop() and the
+    // destructor cannot free the mutex while this thread still uses it.
+    std::notify_all_at_thread_exit(connections_idle_, std::move(lock));
+#else
+    (void)client;
 #endif
 }
 
@@ -254,9 +297,6 @@ void StorageNodeRpcServer::handle_connection(int client) noexcept {
         std::vector<std::byte> response_data;
         if (operation == kPut) {
             const auto stored = node_.put_chunk(id, data);
-            if (!stored) { send_error(client, stored.error()); return; }
-        } else if (operation == kRepairPut) {
-            const auto stored = node_.repair_chunk(id, data);
             if (!stored) { send_error(client, stored.error()); return; }
         } else if (operation == kGet) {
             if (data_length != 0U) { send_error(client, "GET payload must be empty"); return; }
@@ -342,15 +382,15 @@ Result<void> StorageNodeRpcClient::put_chunk(
     if (!response) return Result<void>::failure(response.error());
     return Result<void>::success();
 }
-Result<void> StorageNodeRpcClient::repair_put_chunk(
-    const std::string& chunk_id, const std::vector<std::byte>& data) const {
-    const auto response = request(kRepairPut, chunk_id, data);
-    if (!response) return Result<void>::failure(response.error());
-    return Result<void>::success();
-}
 Result<std::vector<std::byte>> StorageNodeRpcClient::get_chunk(
     const std::string& chunk_id) const {
-    return request(kGet, chunk_id, {});
+    auto response = request(kGet, chunk_id, {});
+    if (!response) return response;
+    // End-to-end check: the node verified the bytes on disk; verify again after the network hop.
+    if (Checksum::sha256(response.value()) != chunk_id)
+        return Result<std::vector<std::byte>>::failure(
+            "received chunk checksum does not match its content-addressed ID");
+    return response;
 }
 Result<StorageNodeStatus> StorageNodeRpcClient::status() const {
     const auto response = request(kStatus, {}, {});
@@ -470,46 +510,35 @@ Result<ReplicaRepairReport> ReplicaRepairService::audit_chunk(const std::string&
     if (!target_result) return Result<ReplicaRepairReport>::failure(target_result.error());
     const auto& targets = target_result.value();
     ReplicaRepairReport report{chunk_id, replication_factor_, {}, {}, {}, {}, {}, {}};
-    std::vector<std::byte> baseline;
-    bool baseline_set = false;
+    // Chunks are content-addressed and get_chunk verifies SHA-256(bytes) == chunk_id,
+    // so every readable replica is correct by construction; there is no "which copy wins" vote.
     for (const auto& target : targets) {
         const auto retrieved = StorageNodeRpcClient(target).get_chunk(chunk_id);
         if (!retrieved) {
-            const auto health = classify_replica_error(retrieved.error());
-            report.observations.push_back({target.node_id, health, retrieved.error()});
+            report.observations.push_back(
+                {target.node_id, classify_replica_error(retrieved.error()), retrieved.error()});
             report.errors.push_back(target.node_id + ": " + retrieved.error());
             continue;
         }
-        if (!baseline_set) {
-            baseline = retrieved.value();
-            baseline_set = true;
-            report.source_node_id = target.node_id;
-            report.verified_node_ids.push_back(target.node_id);
-            report.observations.push_back({target.node_id, ReplicaHealth::healthy, "selected as audit source"});
-        } else if (retrieved.value() == baseline) {
-            report.verified_node_ids.push_back(target.node_id);
-            report.observations.push_back({target.node_id, ReplicaHealth::healthy, "payload matches audit source"});
-        } else {
-            report.observations.push_back({target.node_id, ReplicaHealth::divergent, "readable payload differs from selected source"});
-            report.errors.push_back(target.node_id + ": payload diverges from audit source");
-        }
+        if (report.source_node_id.empty()) report.source_node_id = target.node_id;
+        report.verified_node_ids.push_back(target.node_id);
+        report.observations.push_back({target.node_id, ReplicaHealth::healthy, "payload matches chunk ID"});
     }
     rebuild_unresolved(report, targets);
     return Result<ReplicaRepairReport>::success(std::move(report));
 }
+
 Result<ReplicaRepairReport> ReplicaRepairService::repair_chunk(const std::string& chunk_id) const {
     auto audited = audit_chunk(chunk_id);
     if (!audited) return Result<ReplicaRepairReport>::failure(audited.error());
     auto report = audited.value();
+    if (report.source_node_id.empty()) return Result<ReplicaRepairReport>::success(std::move(report));
     const DistributedChunkService placement_service(nodes_, replication_factor_);
     const auto target_result = placement_service.placement(chunk_id);
-    if (!target_result) return Result<ReplicaRepairReport>::failure(target_result.error());
     const auto& targets = target_result.value();
-    if (report.source_node_id.empty()) return Result<ReplicaRepairReport>::success(std::move(report));
     const auto source_it = std::find_if(targets.begin(), targets.end(), [&](const auto& endpoint) {
         return endpoint.node_id == report.source_node_id;
     });
-    if (source_it == targets.end()) return Result<ReplicaRepairReport>::failure("audit source endpoint missing");
     const auto source = StorageNodeRpcClient(*source_it).get_chunk(chunk_id);
     if (!source) {
         report.errors.push_back("audit source became unavailable: " + source.error());
@@ -518,38 +547,32 @@ Result<ReplicaRepairReport> ReplicaRepairService::repair_chunk(const std::string
         rebuild_unresolved(report, targets);
         return Result<ReplicaRepairReport>::success(std::move(report));
     }
+    const auto mark = [&report](const std::string& node_id, ReplicaHealth health, const std::string& detail) {
+        for (auto& observation : report.observations)
+            if (observation.node_id == node_id) {
+                observation.health = health;
+                observation.detail = detail;
+            }
+    };
     for (const auto& target : targets) {
         if (std::find(report.verified_node_ids.begin(), report.verified_node_ids.end(),
                       target.node_id) != report.verified_node_ids.end()) continue;
-        const auto repaired = StorageNodeRpcClient(target).repair_put_chunk(chunk_id, source.value());
+        const auto repaired = StorageNodeRpcClient(target).put_chunk(chunk_id, source.value());
         if (!repaired) {
             report.errors.push_back(target.node_id + ": repair write failed: " + repaired.error());
-            for (auto& observation : report.observations)
-                if (observation.node_id == target.node_id) {
-                    observation.health = ReplicaHealth::repair_failed;
-                    observation.detail = repaired.error();
-                }
+            mark(target.node_id, ReplicaHealth::repair_failed, repaired.error());
             continue;
         }
         const auto verified = StorageNodeRpcClient(target).get_chunk(chunk_id);
-        if (!verified || verified.value() != source.value()) {
-            const std::string detail = verified ? "repair verification returned divergent bytes"
-                                               : "repair verification read failed: " + verified.error();
+        if (!verified) {
+            const std::string detail = "repair verification read failed: " + verified.error();
             report.errors.push_back(target.node_id + ": " + detail);
-            for (auto& observation : report.observations)
-                if (observation.node_id == target.node_id) {
-                    observation.health = ReplicaHealth::repair_failed;
-                    observation.detail = detail;
-                }
+            mark(target.node_id, ReplicaHealth::repair_failed, detail);
             continue;
         }
         report.verified_node_ids.push_back(target.node_id);
         report.repaired_node_ids.push_back(target.node_id);
-        for (auto& observation : report.observations)
-            if (observation.node_id == target.node_id) {
-                observation.health = ReplicaHealth::healthy;
-                observation.detail = "repair write and read-back verified";
-            }
+        mark(target.node_id, ReplicaHealth::healthy, "repair write and read-back verified");
     }
     rebuild_unresolved(report, targets);
     return Result<ReplicaRepairReport>::success(std::move(report));

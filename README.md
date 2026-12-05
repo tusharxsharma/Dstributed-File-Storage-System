@@ -1,133 +1,95 @@
 # Distributed File Storage System
 
-A C++20 learning project that grows from a reliable single-node chunk store into a multi-node distributed file storage system. The emphasis is on correctness, explicit trade-offs, testability, and operational behaviour.
+A distributed file store written in C++20. It splits files into 4 MiB chunks, names each chunk by the SHA-256 of its content, replicates the chunks across storage-node processes over a custom TCP protocol, and keeps the files readable when a node goes down. An audit/repair command finds lost or corrupted replicas and copies them back from a healthy one.
 
-## Project status
-
-**Project Days 1–10 complete.** Day 10 was merged to `main`; GitHub Actions run 45978986022 passed configure, build, 65/65 tests, and the three-node demo. See [progress](docs/PROGRESS.md), [roadmap](docs/ROADMAP.md), and [operations demo](docs/OPERATIONS-DEMO.md).
-
-## Implemented capabilities
-
-- Stream local files into bounded-size chunks and verify chunk plus whole-file SHA-256 checksums.
-- Persist local file manifests and expose upload/download/list/inspect through `dfs_cli`.
-- Run storage nodes with payload quotas.
-- Replicate individual chunks over a bounded TCP RPC protocol using deterministic placement and read fallback.
-- Audit and repair missing, corrupt, or divergent selected replicas using the first readable copy as a baseline.
-
-The distributed RPC path handles individual chunks; it is not connected to distributed file-manifest upload. gRPC, shared distributed metadata, background repair, and production observability are not implemented.
-
-## Technology
-
-- C++20 and CMake
-- GoogleTest
-- OpenSSL Crypto for SHA-256
-
-
-## Build
-
-Requirements: a C++20 compiler, CMake 3.20+, and OpenSSL development headers/libraries.
-
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-```
-
-GoogleTest is fetched by CMake when `BUILD_TESTING` is enabled. The first configure requires network access; use `-DBUILD_TESTING=OFF` for an offline build configuration.
-
-## Repository layout
+The project focuses on correctness under failure: atomic and durable writes, end-to-end checksums, bounded memory and message sizes, fault-injection tests, and limitations stated explicitly.
 
 ```text
-include/dfs/       Public interfaces
-src/               Implementation
-tests/             Unit and integration tests
-docs/              Architecture, decisions, and roadmap
+                dfs_cluster_cli  (upload / download / audit / repair)
+                       |
+             DistributedFileService
+           /           |            \
+  MetadataCatalog   FileTransfer   ReplicaRepairService
+  (file manifests)  (chunking +    (audit + repair)
+                     verification)
+                       |
+             DistributedChunkService  (placement, replication, read fallback)
+                       |   length-prefixed TCP RPC
+        +--------------+--------------+
+   dfs_rpc_node    dfs_rpc_node    dfs_rpc_node
+   StorageNode     StorageNode     StorageNode   (quota, content-address check)
+   ChunkStore      ChunkStore      ChunkStore    (temp file + rename, SHA-256 header)
 ```
 
-## Design principles
+## What it does
 
-1. Bound memory use; large files must be streamed.
-2. Verify data using cryptographic checksums.
-3. Make failures observable and test recovery through fault injection.
-4. Do not claim distributed guarantees until replication, recovery, and consistency behaviour are implemented and tested.
+- **Streaming chunking.** Files are read through one reusable 4 MiB buffer, so memory use does not grow with file size.
+- **Content-addressed chunks.** A chunk's ID is the SHA-256 of its bytes. Nodes reject a chunk whose bytes don't hash to its ID, and clients check the hash again after every network read. Identical chunks are stored once (deduplication), and two replicas with the same ID can only differ through corruption.
+- **Replication with read fallback.** Each chunk goes to `replication_factor` distinct nodes, chosen by hashing the chunk ID. A read tries those nodes in order and returns the first copy that verifies.
+- **Manifest commit point.** A file's manifest (ordered chunk list, sizes, whole-file SHA-256) is published only after every chunk is fully replicated. A reader never sees a file whose chunks weren't all written.
+- **Durable metadata.** Manifests use a versioned, checksummed binary format, written as temp file → `fsync` → `rename` → `fsync(directory)`, with fault-injection tests for every step.
+- **Audit and repair.** Reads every replica of every chunk of a file, reports missing/corrupt/unavailable copies, and copies verified bytes onto under-replicated nodes, then reads each new copy back to confirm it.
+- **Concurrent storage nodes.** Each connection is handled on its own thread with socket timeouts and a connection limit, so a slow or idle client cannot block a node.
 
-See [architecture](docs/ARCHITECTURE.md), the [architecture walkthrough](docs/ARCHITECTURE-WALKTHROUGH.md), [failure scenarios](docs/FAILURE-SCENARIOS.md), and the [interview guide and checklist](docs/INTERVIEW-GUIDE.md).
+## Build and test
 
-
-## Local CLI (Project Day 6)
-
-After building, the `dfs_cli` executable accepts a storage-root directory and one command:
+Requirements: a C++20 compiler, CMake 3.20+, OpenSSL development headers.
 
 ```bash
-# List metadata catalog entries
-./build/dfs_cli ./data list
-
-# Upload a local file using a safe file ID
-./build/dfs_cli ./data upload file-001 ./input.bin
-
-# Inspect persisted metadata and chunk references
-./build/dfs_cli ./data inspect file-001
-
-# Reconstruct a file from its manifest and verified chunks
-./build/dfs_cli ./data download file-001 ./restored.bin
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DDFS_ENABLE_SANITIZERS=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure      # 73 GoogleTest cases, ASan + UBSan
+bash scripts/demo-multi-node.sh demo-run build  # three-node end-to-end demo
 ```
 
-The root contains separate `chunks/` and `metadata/` directories. This remains a local file-manifest path. The distributed RPC tools operate on individual chunks and are not wired to distribute these manifests.
+GoogleTest is fetched by CMake on the first configure. CI (GitHub Actions) runs the build, the tests under AddressSanitizer and UndefinedBehaviorSanitizer, and the three-node demo on every pull request.
 
+## Run a cluster
 
-## Storage node console (Project Day 7)
-
-`dfs_node` runs a configurable storage-node process in the foreground. It persists its node identity in the root and enforces a payload-byte capacity across chunk files (capacity checks are serialized among instances in the same process using the same normalized root).
-
-```bash
-# Start a node with a 1 GiB payload capacity (default)
-./build/dfs_node node-a ./nodes/node-a
-
-# Optional capacity argument, in payload bytes
-./build/dfs_node node-b ./nodes/node-b 10485760
-```
-
-At the `dfs-node>` prompt, use `status`, `put CHUNK_ID SOURCE_FILE`, `get CHUNK_ID DESTINATION_FILE`, `help`, or `quit`. The console accepts paths without spaces. `put` and `get` operate on one bounded chunk (maximum 4 MiB), not file-level manifests. This is a local node API and process lifecycle; network transport, cross-process quota coordination, and power-loss durability of the node identity are not provided yet.
-
-
-## TCP RPC storage nodes (Project Day 8 — CI verified and merged)
-
-Start a node RPC server in the foreground (IPv4 host and port; port 0 selects a free port and reports it):
+Start three storage nodes (each in its own terminal; type `quit` to stop one):
 
 ```bash
 ./build/dfs_rpc_node node-a ./nodes/node-a 127.0.0.1 7101
 ./build/dfs_rpc_node node-b ./nodes/node-b 127.0.0.1 7102
+./build/dfs_rpc_node node-c ./nodes/node-c 127.0.0.1 7103
 ```
 
-The server accepts `quit` on stdin to stop. For a one-chunk replicated write/read, configure endpoints in the command line:
+Describe the cluster in a config file:
+
+```text
+# cluster.conf
+metadata ./cluster-metadata
+replication_factor 2
+node node-a 127.0.0.1 7101
+node node-b 127.0.0.1 7102
+node node-c 127.0.0.1 7103
+```
+
+Then use the cluster:
 
 ```bash
-# Replicate chunk-001 to two of the three nodes in the supplied order
-./build/dfs_cluster_cli put chunk-001 ./chunk.bin 2 node-a 127.0.0.1 7101 node-b 127.0.0.1 7102 node-c 127.0.0.1 7103
-./build/dfs_cluster_cli get chunk-001 ./restored.bin 2 node-a 127.0.0.1 7101 node-b 127.0.0.1 7102 node-c 127.0.0.1 7103
+./build/dfs_cluster_cli cluster.conf upload  report ./report.pdf
+./build/dfs_cluster_cli cluster.conf inspect report
+./build/dfs_cluster_cli cluster.conf download report ./restored.pdf
+./build/dfs_cluster_cli cluster.conf audit   report
+./build/dfs_cluster_cli cluster.conf repair  report
+./build/dfs_cluster_cli cluster.conf list
 ```
 
-PR CI verified this milestone with 59/59 tests passing (Debug, ASan and UBSan); the code is merged into main. This RPC prototype handles individual chunks, not a distributed file-manifest upload. Placement is deterministic for the same ordered node list and replication factor; it is not persisted or versioned. Reads fall back across selected replicas. A replication write reports incomplete if any selected replica fails, but it does not roll back partial successes. The custom TCP protocol is plaintext and unauthenticated; do not expose it to untrusted networks.
+The demo script does all of this automatically: it uploads a 10 MiB file, deletes a replica and repairs it, then stops a node and downloads the file again.
 
+A single-machine mode without networking is also available: `./build/dfs_cli ROOT upload|download|list|inspect ...`.
 
-## Replica audit and repair (Project Day 9 — CI verified)
+## Limitations
 
-Audit or reconcile a chunk across its deterministically selected replica set:
+These are deliberate scope limits, listed so nobody mistakes the prototype for production storage:
 
-```bash
-./build/dfs_repair_cli audit chunk-001 3 node-a 127.0.0.1 7101 node-b 127.0.0.1 7102 node-c 127.0.0.1 7103
-./build/dfs_repair_cli repair chunk-001 3 node-a 127.0.0.1 7101 node-b 127.0.0.1 7102 node-c 127.0.0.1 7103
-```
+- **Metadata has a single owner.** Manifests live in one coordinator's catalog (like a GFS master / HDFS NameNode without the replication). Losing it loses the file-to-chunk mapping.
+- **Static membership.** Placement is `hash(chunk_id) % N` over a fixed node list. Adding a node moves most chunks; consistent hashing would fix that.
+- **All-replica writes, written one after another.** An upload succeeds only if every replica write succeeds. There is no quorum and no parallel fan-out yet.
+- **Partial uploads leave orphan chunks.** No garbage collector.
+- **Chunk files are atomic but not fsync'd.** Manifests are fsync'd; chunk payloads rely on replication instead.
+- **Trusted network only.** The TCP protocol is plaintext and unauthenticated.
+- **POSIX only** (Linux/macOS).
 
-PR CI run 45952920608 verified the final Day 9 PR head with 65/65 tests passing in 7.05 seconds (Debug, ASan and UBSan). Repair uses the first readable replica as its comparison source, identifies missing, unavailable, internally corrupt or divergent copies, then writes and reads back replacements on reachable targets. If no source can be read, or a node remains offline, the report stays incomplete. The repair RPC is privileged but the prototype transport has no authentication; use only on a trusted network. It is not a distributed consensus protocol and does not persist placement or membership epochs.
-
-
-## Repeatable multi-node demo (Project Day 10)
-
-Run the smoke demonstration on a POSIX/Bash environment after building:
-
-```bash
-bash scripts/demo-multi-node.sh demo-run build
-```
-
-It launches three local nodes, performs replicated PUT and GET, compares restored bytes, then runs replica audit/repair/audit. See [operations demo](docs/OPERATIONS-DEMO.md).
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and the failure analysis, and [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.

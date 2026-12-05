@@ -1,5 +1,7 @@
 #include "dfs/service/storage_node.hpp"
 
+#include "dfs/common/checksum.hpp"
+
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -32,6 +34,7 @@ protected:
         }
         return bytes;
     }
+    static std::string id_of(const std::string& value) { return dfs::Checksum::sha256(payload(value)); }
 };
 } // namespace
 
@@ -52,25 +55,33 @@ TEST_F(StorageNodeTest, InitializesPersistsIdentityAndRejectsDifferentNodeId) {
     EXPECT_FALSE(different.initialize());
 }
 
-TEST_F(StorageNodeTest, PutGetAndCapacityAccountingIncludingReplacement) {
+TEST_F(StorageNodeTest, PutGetCapacityAndIdempotentRewrite) {
     dfs::StorageNode node({"node-a", root_, 5U});
     ASSERT_TRUE(node.initialize());
-    ASSERT_TRUE(node.put_chunk("chunk-1", payload("abc")));
+    ASSERT_TRUE(node.put_chunk(id_of("abc"), payload("abc")));
     auto status = node.status();
     ASSERT_TRUE(status) << status.error();
     EXPECT_EQ(status.value().used_bytes, 3U);
     EXPECT_EQ(status.value().chunk_count, 1U);
 
-    ASSERT_TRUE(node.put_chunk("chunk-1", payload("abcd")));
+    // Same content, same ID: deduplicated, no extra space used.
+    ASSERT_TRUE(node.put_chunk(id_of("abc"), payload("abc")));
     status = node.status();
     ASSERT_TRUE(status) << status.error();
-    EXPECT_EQ(status.value().used_bytes, 4U);
-    EXPECT_EQ(status.value().available_bytes, 1U);
+    EXPECT_EQ(status.value().used_bytes, 3U);
+    EXPECT_EQ(status.value().chunk_count, 1U);
 
-    EXPECT_FALSE(node.put_chunk("chunk-2", payload("xy")));
-    const auto retrieved = node.get_chunk("chunk-1");
+    EXPECT_FALSE(node.put_chunk(id_of("xyz"), payload("xyz")));  // 3 + 3 > 5
+    const auto retrieved = node.get_chunk(id_of("abc"));
     ASSERT_TRUE(retrieved) << retrieved.error();
-    EXPECT_EQ(retrieved.value(), payload("abcd"));
+    EXPECT_EQ(retrieved.value(), payload("abc"));
+}
+
+TEST_F(StorageNodeTest, RejectsIdThatIsNotThePayloadHash) {
+    dfs::StorageNode node({"node-a", root_, 64U});
+    ASSERT_TRUE(node.initialize());
+    EXPECT_FALSE(node.put_chunk("chunk-1", payload("abc")));
+    EXPECT_FALSE(node.put_chunk(id_of("abc"), payload("abd")));
 }
 
 TEST_F(StorageNodeTest, RejectsUnsafeIdsAndOversizedPayloads) {
@@ -78,23 +89,27 @@ TEST_F(StorageNodeTest, RejectsUnsafeIdsAndOversizedPayloads) {
     ASSERT_TRUE(node.initialize());
     EXPECT_FALSE(node.put_chunk("../escape", payload("x")));
     std::vector<std::byte> oversized(dfs::kMaxChunkSizeBytes + 1U);
-    EXPECT_FALSE(node.put_chunk("too-large", oversized));
+    EXPECT_FALSE(node.put_chunk(dfs::Checksum::sha256(oversized), oversized));
     EXPECT_FALSE(node.get_chunk("../escape"));
 }
 
-TEST_F(StorageNodeTest, RefusesToReplaceCorruptExistingChunk) {
+TEST_F(StorageNodeTest, CorruptExistingChunkIsDetectedAndReplacedByVerifiedPut) {
     dfs::StorageNode node({"node-a", root_, 64U});
     ASSERT_TRUE(node.initialize());
-    ASSERT_TRUE(node.put_chunk("corrupt-me", payload("original")));
-    const auto path = root_ / "chunks" / "corrupt-me.chunk";
+    const auto id = id_of("original");
+    ASSERT_TRUE(node.put_chunk(id, payload("original")));
+    const auto path = root_ / "chunks" / (id + ".chunk");
     {
         std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
         ASSERT_TRUE(file);
         file.seekp(71);
         file.put('X');
     }
-    EXPECT_FALSE(node.put_chunk("corrupt-me", payload("replacement")));
-    EXPECT_FALSE(node.get_chunk("corrupt-me"));
+    EXPECT_FALSE(node.get_chunk(id));
+    ASSERT_TRUE(node.put_chunk(id, payload("original")));
+    const auto repaired = node.get_chunk(id);
+    ASSERT_TRUE(repaired) << repaired.error();
+    EXPECT_EQ(repaired.value(), payload("original"));
 }
 
 TEST_F(StorageNodeTest, SharedRootQuotaIsSerializedAcrossInstances) {
@@ -102,10 +117,9 @@ TEST_F(StorageNodeTest, SharedRootQuotaIsSerializedAcrossInstances) {
     dfs::StorageNode second({"node-a", root_, 8U});
     ASSERT_TRUE(first.initialize());
     ASSERT_TRUE(second.initialize());
-    const auto five = payload("12345");
     std::atomic_int successes{0};
-    std::thread one([&] { if (first.put_chunk("first", five)) ++successes; });
-    std::thread two([&] { if (second.put_chunk("second", five)) ++successes; });
+    std::thread one([&] { if (first.put_chunk(id_of("12345"), payload("12345"))) ++successes; });
+    std::thread two([&] { if (second.put_chunk(id_of("67890"), payload("67890"))) ++successes; });
     one.join();
     two.join();
     EXPECT_EQ(successes.load(), 1);
@@ -118,7 +132,7 @@ TEST_F(StorageNodeTest, SharedRootQuotaIsSerializedAcrossInstances) {
 TEST_F(StorageNodeTest, MissingChunkAndUninitializedNodeReturnErrors) {
     dfs::StorageNode node({"node-a", root_, 64U});
     EXPECT_FALSE(node.status());
-    EXPECT_FALSE(node.get_chunk("absent"));
+    EXPECT_FALSE(node.get_chunk(id_of("absent")));
     ASSERT_TRUE(node.initialize());
-    EXPECT_FALSE(node.get_chunk("absent"));
+    EXPECT_FALSE(node.get_chunk(id_of("absent")));
 }

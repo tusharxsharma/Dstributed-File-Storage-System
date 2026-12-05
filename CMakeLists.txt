@@ -24,6 +24,7 @@ add_library(dfs_core
     src/service/storage_service.cpp
     src/service/storage_node.cpp
     src/service/storage_node_rpc.cpp
+    src/service/distributed_file_service.cpp
     src/common/checksum.cpp
 )
 target_include_directories(dfs_core PUBLIC include)
@@ -46,8 +47,6 @@ include(CTest)
 add_executable(dfs_cli src/app/main.cpp)
 target_link_libraries(dfs_cli PRIVATE dfs_core)
 
-add_executable(dfs_node src/app/node_main.cpp)
-target_link_libraries(dfs_node PRIVATE dfs_core)
 
 add_executable(dfs_rpc_node src/app/rpc_node_main.cpp)
 target_link_libraries(dfs_rpc_node PRIVATE dfs_core)
@@ -55,14 +54,13 @@ target_link_libraries(dfs_rpc_node PRIVATE dfs_core)
 add_executable(dfs_cluster_cli src/app/cluster_main.cpp)
 target_link_libraries(dfs_cluster_cli PRIVATE dfs_core)
 
-add_executable(dfs_repair_cli src/app/repair_main.cpp)
-target_link_libraries(dfs_repair_cli PRIVATE dfs_core)
 
 if(BUILD_TESTING)
     include(FetchContent)
     FetchContent_Declare(
         googletest
         URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.zip
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(googletest)
@@ -77,6 +75,7 @@ if(BUILD_TESTING)
         tests/unit/storage_node_test.cpp
         tests/unit/storage_node_rpc_test.cpp
         tests/unit/replica_repair_test.cpp
+        tests/unit/distributed_file_service_test.cpp
     )
     target_link_libraries(dfs_tests PRIVATE dfs_core GTest::gtest_main)
     include(GoogleTest)

@@ -38,10 +38,6 @@ bool valid_digest(std::string_view digest) {
     return true;
 }
 
-std::string make_chunk_id(const std::string& file_id, std::uint64_t sequence) {
-    return file_id + "-" + std::to_string(sequence);
-}
-
 struct EvpDeleter {
     void operator()(EVP_MD_CTX* context) const noexcept { EVP_MD_CTX_free(context); }
 };
@@ -94,8 +90,8 @@ Result<void> validate_manifest(const FileManifest& manifest) {
         const auto& chunk = manifest.chunks[index];
         if (chunk.sequence != static_cast<std::uint64_t>(index))
             return Result<void>::failure("manifest chunk sequence is not contiguous");
-        if (chunk.chunk_id != make_chunk_id(manifest.file_id, chunk.sequence))
-            return Result<void>::failure("manifest chunk id does not match its file and sequence");
+        if (chunk.chunk_id != chunk.sha256)
+            return Result<void>::failure("manifest chunk id is not the chunk's SHA-256");
         if (chunk.size_bytes == 0U || chunk.size_bytes > kMaxChunkSizeBytes)
             return Result<void>::failure("manifest contains an invalid chunk size");
         if (!valid_digest(chunk.sha256))
@@ -111,7 +107,7 @@ Result<void> validate_manifest(const FileManifest& manifest) {
 } // namespace
 
 Result<FileManifest> FileTransfer::upload(
-    const std::filesystem::path& source, const std::string& file_id, const ChunkStore& store) {
+    const std::filesystem::path& source, const std::string& file_id, const ChunkRepository& chunks) {
     if (!valid_file_id(file_id))
         return Result<FileManifest>::failure("file id must contain 1 to 100 safe filename characters");
 
@@ -141,15 +137,14 @@ Result<FileManifest> FileTransfer::upload(
                 file_digest.update(buffer.data(), count);
                 std::vector<std::byte> chunk(
                     buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(count));
-                const std::string chunk_id = make_chunk_id(file_id, sequence);
-                const auto saved = store.put(chunk_id, chunk);
+                const std::string chunk_id = Checksum::sha256(chunk);
+                const auto saved = chunks.put(chunk_id, chunk);
                 if (!saved) {
                     return Result<FileManifest>::failure(
                         "failed to store chunk " + std::to_string(sequence) + ": " + saved.error());
                 }
 
-                manifest.chunks.push_back(ChunkReference{
-                    sequence, chunk_id, count64, saved.value().sha256});
+                manifest.chunks.push_back(ChunkReference{sequence, chunk_id, count64, chunk_id});
                 manifest.total_size_bytes += count64;
                 if (sequence == std::numeric_limits<std::uint64_t>::max())
                     return Result<FileManifest>::failure("source contains too many chunks");
@@ -169,7 +164,7 @@ Result<FileManifest> FileTransfer::upload(
 }
 
 Result<void> FileTransfer::download(
-    const FileManifest& manifest, const ChunkStore& store,
+    const FileManifest& manifest, const ChunkRepository& chunks,
     const std::filesystem::path& destination) {
     const auto validation = validate_manifest(manifest);
     if (!validation) return validation;
@@ -188,7 +183,7 @@ Result<void> FileTransfer::download(
         Sha256Stream file_digest;
 
         for (const auto& reference : manifest.chunks) {
-            const auto loaded = store.get(reference.chunk_id);
+            const auto loaded = chunks.get(reference.chunk_id);
             if (!loaded) {
                 output.close();
                 std::filesystem::remove(temporary);

@@ -34,11 +34,11 @@ public:
     // Creates the node directories and records a stable node identity.
     // Reusing a root with a different node ID is rejected.
     [[nodiscard]] Result<void> initialize();
+    // chunk_id must be the SHA-256 hex digest of data. Storing an already-present,
+    // verified chunk is a no-op; a corrupt existing record is replaced. Quota is enforced.
     [[nodiscard]] Result<ChunkInfo> put_chunk(
         const std::string& chunk_id, const std::vector<std::byte>& data);
-    // Repair publication may replace a corrupt/divergent record, while still enforcing quota.
-    [[nodiscard]] Result<ChunkInfo> repair_chunk(
-        const std::string& chunk_id, const std::vector<std::byte>& data);
+    // Returns the payload only if it still hashes to chunk_id.
     [[nodiscard]] Result<std::vector<std::byte>> get_chunk(
         const std::string& chunk_id) const;
     [[nodiscard]] Result<StorageNodeStatus> status() const;

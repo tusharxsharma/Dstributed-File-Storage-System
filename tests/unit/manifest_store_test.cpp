@@ -50,7 +50,7 @@ protected:
             "sample-file",
             static_cast<std::uint64_t>(payload.size()),
             digest,
-            {{0U, "sample-file-0", static_cast<std::uint64_t>(payload.size()), digest}}
+            {{0U, digest, static_cast<std::uint64_t>(payload.size()), digest}}
         };
     }
 
@@ -113,7 +113,7 @@ TEST_F(ManifestStoreTest, PersistsUploadedManifestForLaterReconstruction) {
     }
 
     dfs::ChunkStore chunks(root_ / "chunks");
-    const auto uploaded = dfs::FileTransfer::upload(source, "persisted-file", chunks);
+    const auto uploaded = dfs::FileTransfer::upload(source, "persisted-file", dfs::LocalChunkRepository(chunks));
     ASSERT_TRUE(uploaded) << uploaded.error();
 
     const auto manifest_path = root_ / "metadata" / "persisted.manifest";
@@ -125,7 +125,7 @@ TEST_F(ManifestStoreTest, PersistsUploadedManifestForLaterReconstruction) {
     ASSERT_TRUE(reloaded) << reloaded.error();
 
     const auto destination = root_ / "restored.bin";
-    const auto restored = dfs::FileTransfer::download(reloaded.value(), chunks, destination);
+    const auto restored = dfs::FileTransfer::download(reloaded.value(), dfs::LocalChunkRepository(chunks), destination);
     ASSERT_TRUE(restored) << restored.error();
     EXPECT_EQ(read_all(destination), read_all(source));
 }
