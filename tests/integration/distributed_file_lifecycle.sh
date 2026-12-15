@@ -76,6 +76,7 @@ printf 'distributed-tail-data\n' >>"$SOURCE"
 
 NODES=("node-a=127.0.0.1:$PORT_A" "node-b=127.0.0.1:$PORT_B")
 ALL_NODES=("node-a=127.0.0.1:$PORT_A" "node-b=127.0.0.1:$PORT_B" "node-c=127.0.0.1:$PORT_C")
+SINGLE_NODE=("node-a=127.0.0.1:$PORT_A")
 FAILURE_SOURCE="$ROOT/failed-upload.bin"
 printf 'partial-replica-write' >"$FAILURE_SOURCE"
 stop_node "$PID_B"
@@ -93,6 +94,12 @@ fi
 "$NODE" "$NODE_B_ROOT" "$PORT_B" >"$LOG_B" 2>&1 &
 PID_B=$!
 wait_health "$PORT_B" || { echo "restarted node B did not become healthy" >&2; cat "$LOG_B" >&2; exit 1; }
+
+printf 'single-replica-repair-validation' >"$ROOT/single-replica.bin"
+"$CLI" "$COORDINATOR_ROOT" remote-upload "$ROOT/single-replica.bin" "single-replica" 1 "${SINGLE_NODE[@]}"
+"$CLI" "$COORDINATOR_ROOT" remote-repair "single-replica" 1 "${SINGLE_NODE[@]}" \
+    | grep -q 'verified replica set for single-replica across 1 chunks'
+"$CLI" "$COORDINATOR_ROOT" remote-delete "single-replica" 1 "${SINGLE_NODE[@]}"
 
 "$CLI" "$COORDINATOR_ROOT" remote-upload "$SOURCE" "failover-file" 2 "${NODES[@]}"
 "$CLI" "$COORDINATOR_ROOT" remote-list | grep -q 'failover-file'

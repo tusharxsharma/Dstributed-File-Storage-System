@@ -19,7 +19,7 @@ The scheduled project goal is November 29, 2026. Each session must finish a cohe
 
 ## Current repository state
 
-Repository milestones 1–6 are implemented and recorded in `docs/PROGRESS.md` and `docs/learning/DAY-01.md` through `DAY-06.md`. Day 7 adds bounded process-local locking; Day 8 adds the persistent local catalog and CLI; Day 9 adds a loopback node chunk API; delivery day 8 adds replicated file commands and persisted placement; delivery day 9 adds write-time health selection and explicit checksum-verified repair; delivery day 10 adds Prometheus counters and a local Release baseline. The 57-test suite passes in the documented Ubuntu 24.04 Docker workflow with ASan/UBSan, including three-node health-aware placement, failover, repair and metrics checks. Remote CI for Days 7–10 is pending publication of the final candidate.
+Repository milestones 1–6 are implemented and recorded in `docs/PROGRESS.md` and `docs/learning/DAY-01.md` through `DAY-06.md`. Day 7 adds bounded process-local locking; Day 8 adds the persistent local catalog and CLI; Day 9 adds a loopback node chunk API; delivery day 8 adds replicated file commands and persisted placement; delivery day 9 adds write-time health selection and explicit checksum-verified repair; delivery day 10 adds Prometheus counters and a local Release baseline. The 58-test suite passes in the documented Ubuntu 24.04 Docker workflow with ASan/UBSan, including three-node health-aware placement, failover, repair, metrics and invalid-port checks. Remote CI for Days 7–10 is pending publication of the final candidate.
 
 ## Scope and completion checks
 

@@ -142,7 +142,8 @@ The local chunk API and a static-membership file coordinator are present. The cu
 | `tests/unit/placement_policy_test.cpp` | Deterministic ranking, distinct replicas and invalid membership/factor rejection |
 | `tests/integration/cli_lifecycle.cmake` | End-to-end CLI upload/list/inspect/download/checksum/delete flow |
 | `tests/integration/node_api_lifecycle.sh` | Node health, chunk PUT/GET/DELETE, invalid-ID handling and graceful shutdown |
-| `tests/integration/distributed_file_lifecycle.sh` | Three-node health-aware placement, insufficient-health rejection, checksum-verified repair, read failover and tombstone delete retry |
+| `tests/integration/distributed_file_lifecycle.sh` | Three-node health-aware placement, single-node repair verification, insufficient-health rejection, checksum-verified repair, read failover and tombstone delete retry |
+| `tests/integration/node_invalid_port.sh` | Rejects a numeric port argument that would overflow a 32-bit unsigned integer |
 
 The current GitHub Actions workflow builds with CMake and runs CTest under ASan/UBSan on Ubuntu, including a local two-process multi-node scenario. It does not exercise cross-host networking, authentication/TLS, Windows filesystem replacement semantics, automatic repair, or production-scale load.
 

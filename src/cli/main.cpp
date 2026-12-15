@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
         std::cout << "deleted " << argv[3] << " from replicas\n";
         return 0;
     }
-    if (command == "remote-repair" && argc >= 7) {
+    if (command == "remote-repair" && argc >= 6) {
         const auto storage = make_remote_storage(argc, argv, 4, 5);
         if (!storage) return report_error("invalid replica count or node list");
         const auto replicated = std::dynamic_pointer_cast<const dfs::ReplicatedChunkStorage>(storage);

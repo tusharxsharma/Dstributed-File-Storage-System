@@ -299,11 +299,15 @@ Day 7: define and test same-chunk and same-manifest concurrency semantics, start
 ### Implemented
 - Reconciled current-state descriptions in the architecture, API and HLD documents so they distinguish the implemented same-host replicated workflow from the local-only commands and future secure cross-host design.
 - Updated the Windows Docker runners to search the standard per-user install under both `LOCALAPPDATA` and `USERPROFILE`; Codex's restricted session redirects `LOCALAPPDATA` and had caused the documented runner to miss the installed Docker CLI.
+- Replaced overflow-prone node-port parsing with checked `from_chars` conversion and added an integration regression test for an integer that wraps to a valid 32-bit port.
+- Made socket sends suppress SIGPIPE using `MSG_NOSIGNAL` where available or `SO_NOSIGPIPE` on POSIX platforms that provide it, matching the UNIX/macOS build guard.
+- Corrected `remote-repair` argument validation to accept one configured replica and added a single-replica upload/verify/delete lifecycle check.
 - Repeated the Release-mode benchmark. All three 64 MiB downloads were byte-identical; results and the run-to-run variation are recorded in `docs/benchmarks/LOCAL-2026-11-23.md`.
 
 ### Verification
-- Ran the documented Docker runner through Docker Desktop: Ubuntu 24.04, GCC 13.3, ASan/UBSan, **57/57** CTest tests passed in **6.13 seconds**, including the three-node distributed lifecycle.
+- Ran the documented Docker runner through Docker Desktop: Ubuntu 24.04, GCC 13.3, ASan/UBSan, **58/58** CTest tests passed in **6.14 seconds**, including single-replica repair validation, the three-node distributed lifecycle and overflowed-port rejection.
 - Re-ran the documented Release benchmark: **334 ms / 383.00 MiB/s**, **377 ms / 339.29 MiB/s**, and **360 ms / 355.29 MiB/s**; each output matched byte-for-byte.
+- Rebuilt and repeated the Release benchmark after the parser and portable-socket updates: **395 ms / 323.91 MiB/s**, **269 ms / 474.98 MiB/s**, and **364 ms / 351.60 MiB/s**; each output matched byte-for-byte.
 - `git diff --check` passed and a repository-wide relative Markdown link check found no broken links.
 
 ### Remaining
