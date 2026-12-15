@@ -1,6 +1,7 @@
 #include "dfs/storage/replicated_chunk_storage.hpp"
 
 #include "dfs/common/checksum.hpp"
+#include "dfs/net/socket_io.hpp"
 #include "dfs/storage/chunk_store.hpp"
 
 #include <arpa/inet.h>
@@ -23,6 +24,9 @@
 
 namespace dfs {
 namespace {
+using net::send_all;
+using net::suppress_sigpipe;
+
 constexpr std::size_t kMaxResponseBytes = kMaxChunkSizeBytes + 16U * 1024U;
 constexpr auto kSocketTimeout = timeval{3, 0};
 
@@ -101,17 +105,6 @@ private:
     int value_;
 };
 
-bool send_all(int socket, std::string_view bytes) {
-    std::size_t offset = 0U;
-    while (offset < bytes.size()) {
-        const auto count = ::send(socket, bytes.data() + offset, bytes.size() - offset, MSG_NOSIGNAL);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) return false;
-        offset += static_cast<std::size_t>(count);
-    }
-    return true;
-}
-
 bool connect_with_timeout(int socket, const sockaddr* address, socklen_t address_length) {
     const int original_flags = ::fcntl(socket, F_GETFL, 0);
     if (original_flags < 0 || ::fcntl(socket, F_SETFL, original_flags | O_NONBLOCK) != 0)
@@ -160,6 +153,7 @@ Result<HttpResponse> request(const StorageNode& node, std::string_view method,
     for (auto* address = addresses; address != nullptr; address = address->ai_next) {
         Socket candidate(::socket(address->ai_family, address->ai_socktype, address->ai_protocol));
         if (candidate.get() < 0) continue;
+        suppress_sigpipe(candidate.get());
         (void)::setsockopt(candidate.get(), SOL_SOCKET, SO_RCVTIMEO,
                            &kSocketTimeout, sizeof(kSocketTimeout));
         (void)::setsockopt(candidate.get(), SOL_SOCKET, SO_SNDTIMEO,

@@ -29,7 +29,10 @@ add_library(dfs_core
     src/common/checksum.cpp
 )
 if(UNIX)
-    target_sources(dfs_core PRIVATE src/core/replicated_chunk_storage.cpp)
+    target_sources(dfs_core PRIVATE
+        src/core/replicated_chunk_storage.cpp
+        src/net/socket_io.cpp
+    )
 endif()
 target_include_directories(dfs_core PUBLIC include)
 target_link_libraries(dfs_core PUBLIC OpenSSL::Crypto Threads::Threads)
@@ -98,6 +101,12 @@ if(BUILD_TESTING)
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/distributed_file_lifecycle.sh
                 $<TARGET_FILE:dfsnode>
                 $<TARGET_FILE:dfsctl>
+        )
+        add_test(
+            NAME dfsnode_rejects_overflowed_port
+            COMMAND ${DFS_BASH_PROGRAM}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/node_invalid_port.sh
+                $<TARGET_FILE:dfsnode>
         )
     endif()
 endif()

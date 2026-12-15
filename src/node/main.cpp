@@ -1,5 +1,6 @@
 #include "dfs/storage/file_catalog.hpp"
 #include "dfs/storage/chunk_store.hpp"
+#include "dfs/net/socket_io.hpp"
 
 #include <arpa/inet.h>
 #include <cerrno>
@@ -17,6 +18,9 @@
 #include <unistd.h>
 
 namespace {
+using dfs::net::send_all;
+using dfs::net::suppress_sigpipe;
+
 volatile std::sig_atomic_t stop_requested = 0;
 volatile std::sig_atomic_t listening_socket = -1;
 
@@ -43,23 +47,10 @@ void request_stop(int) {
 bool parse_port(std::string_view text, std::uint16_t& port) {
     if (text.empty()) return false;
     unsigned value = 0;
-    for (const char ch : text) {
-        if (ch < '0' || ch > '9') return false;
-        value = value * 10U + static_cast<unsigned>(ch - '0');
-        if (value > 65535U) return false;
-    }
-    if (value == 0U) return false;
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() ||
+        value == 0U || value > 65535U) return false;
     port = static_cast<std::uint16_t>(value);
-    return true;
-}
-
-bool send_all(int socket, std::string_view data) {
-    std::size_t sent = 0;
-    while (sent < data.size()) {
-        const auto result = ::send(socket, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
-        if (result <= 0) return false;
-        sent += static_cast<std::size_t>(result);
-    }
     return true;
 }
 
@@ -275,6 +266,7 @@ int run_node(const std::string& data_root, std::uint16_t port) {
             listening_socket = -1;
             return 1;
         }
+        suppress_sigpipe(client);
         timeval timeout{2, 0};
         (void)::setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
         ++node_metrics.http_requests_total;
