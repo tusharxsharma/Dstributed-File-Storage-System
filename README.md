@@ -1,74 +1,97 @@
-# Distributed File Storage System
+# Distributed File Storage (single-host prototype)
 
-A C++20 learning project that grows from a reliable single-node chunk store into a multi-node distributed file storage system. The emphasis is on correctness, explicit trade-offs, testability, and operational behaviour.
+A C++20 file store that splits files into chunks, stores copies of each chunk on several storage-node processes, and can read through and repair a failed or corrupted copy. Every node runs on one machine and is reached over loopback. It is a prototype for learning distributed-storage design, not a production system.
 
-## Project status
+![CI](https://github.com/tusharxsharma/Dstributed-File-Storage-System/actions/workflows/ci.yml/badge.svg)
 
-**Current status — local file workflow and a same-host replication prototype; remote CI is pending.** The repository has a tested C++20 chunk store, bounded-memory transfer, persistent/checksummed manifests, POSIX manifest publication durability steps, stale-temp recovery, fault injection, process-local concurrency, a local catalog/CLI, a loopback node chunk API, deterministic rendezvous placement, and a replicated chunk adapter. Version 2 manifests persist per-chunk replica node IDs, and the loader accepts version 1 manifests. Uploads probe `/healthz` before each chunk write and select only healthy nodes; all 57 CTest tests passed in an Ubuntu 24.04 Docker container with ASan/UBSan, including three-node health-aware placement and read-failover checks. The multi-node path is limited to trusted same-host processes: membership/endpoints are supplied statically and endpoints are loopback-only. Background health monitoring, automatic repair, cross-host deployment, authentication/TLS and remote CI remain incomplete.
+## What it does
 
-## Scope and remaining work
+- **Chunked, streaming transfer.** Files are split into chunks of up to 4 MiB and streamed, so memory use stays bounded whatever the file size.
+- **Integrity checks.** Every chunk and every whole file carries a SHA-256 checksum, verified on each read. Corrupt data is reported, never returned.
+- **Replication.** Each chunk is written to N storage nodes (N is chosen per upload). A file becomes visible only after every replica write succeeds.
+- **Deterministic placement.** Rendezvous (highest-random-weight) hashing over `(node_id, chunk_id)` picks the nodes. The chosen node IDs are saved in the file's manifest, so later reads and deletes go to where the data actually is.
+- **Health-aware writes.** Before writing a chunk, the coordinator checks each node's `/healthz` and places replicas only on healthy nodes.
+- **Read failover and repair.** Reads try the next replica when one is down or corrupt. `remote-repair` re-copies missing or corrupt replicas from a verified copy.
+- **Crash-safe metadata.** Manifests are written to a temp file, fsynced and atomically renamed. Temp files left behind by a crashed writer are cleaned up only once they are older than a minimum age and their owning process is gone. Deletes leave a tombstone, so an interrupted delete can be resumed.
+- **Observability.** Each node serves Prometheus counters at `/metrics`.
 
-Implemented: bounded-memory chunk transfer, SHA-256 verification, persistent local catalog and CLI, same-host multi-process replication, manifest-persisted placement, write-time health probes, explicit checksum-verified repair, Prometheus request counters, and a reproducible local benchmark.
+## Architecture
 
-Remaining: background health monitoring, automatic repair and orphan collection, secure cross-host networking, production deployment, and final HLD/LLD/runtime audit. The current node deliberately binds to loopback and is not production-ready.
+```text
+             dfsctl (coordinator)
+   ┌──────────────────────────────────────┐
+   │ FileCatalog: manifests on local disk │
+   │ PlacementPolicy: rendezvous hashing  │
+   │ ReplicatedChunkStorage: HTTP client  │
+   └──────────────┬───────────────────────┘
+        PUT/GET/DELETE /v1/chunks/<id>, GET /healthz
+        ┌─────────┼──────────┐
+        ▼         ▼          ▼
+     dfsnode   dfsnode    dfsnode      each node: ChunkStore on its own data dir
+     :8081     :8082      :8083        (checksummed chunk files)
+```
 
-## Technology
+Upload: split file → for each chunk, probe health → pick N healthy nodes by rendezvous hash → PUT to every replica → after all chunks succeed, publish the manifest (file size, whole-file SHA-256, ordered chunk list with replica node IDs).
 
-- C++20 and CMake
-- GoogleTest
-- OpenSSL Crypto for SHA-256
-- POSIX sockets and a bounded HTTP chunk protocol for the local prototype
-- Docker for reproducible Linux builds, integration tests, and Release benchmarking
-- Prometheus text counters at each node's loopback `/metrics` endpoint
+Download: load manifest → fetch each chunk from its recorded replicas in order, skipping failures → verify chunk and whole-file checksums → write the output.
 
-## Build
+Design detail is in [docs/HLD.md](docs/HLD.md) and [docs/LLD.md](docs/LLD.md).
 
-Requirements: a C++20 compiler, CMake 3.20+, and OpenSSL development headers/libraries.
+## Limitations
+
+These are deliberate scope limits, not hidden bugs:
+
+- **Single host.** Nodes bind to `127.0.0.1` and have no authentication or TLS.
+- **Static membership.** The node list is passed on every command. There's no discovery, background health monitoring or automatic repair.
+- **One coordinator.** Manifests live on the coordinator's disk. If it is lost, the metadata is lost.
+- **Sequential node server.** Each node handles one request at a time.
+- **Orphan chunks.** A failed upload can leave chunks that no manifest references, and there's no garbage collection yet.
+
+## Build and test
+
+Requirements: a C++20 compiler, CMake 3.20+ and OpenSSL development headers. GoogleTest is downloaded at configure time.
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DDFS_ENABLE_SANITIZERS=ON
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-GoogleTest is fetched by CMake when `BUILD_TESTING` is enabled. The first configure requires network access; use `-DBUILD_TESTING=OFF` for an offline build configuration.
+That runs 58 tests (unit tests plus end-to-end tests that start three node processes) under AddressSanitizer and UndefinedBehaviorSanitizer. On Windows, `.\scripts\test-container.ps1` runs the same suite in an Ubuntu Docker container. The node server and replicated commands need a UNIX build.
 
-The build creates `dfsctl`, a local catalog CLI. Its commands and storage behavior are documented in [docs/API.md](docs/API.md). Use the [learning notes study guide](docs/learning/README.md) to follow the dated project notes in order.
+## Try it
 
-On UNIX builds, CMake also creates `dfsnode`, a loopback-only process for health and bounded chunk operations. See the [API guide](docs/API.md) before running it.
+```bash
+# three storage nodes
+./build/dfsnode ./node-a 8081 &
+./build/dfsnode ./node-b 8082 &
+./build/dfsnode ./node-c 8083 &
 
-Nodes expose basic Prometheus counters at `GET /metrics`; see [deploy/prometheus.yml](deploy/prometheus.yml). The endpoint is loopback-only, matching the current node bind address.
+NODES="node-a=127.0.0.1:8081 node-b=127.0.0.1:8082 node-c=127.0.0.1:8083"
 
-Run the repeatable Release-mode local transfer baseline with `.\scripts\benchmark-container.ps1 -SizeMiB 64 -Runs 3` on Windows, or see the [benchmark notes](docs/benchmarks/LOCAL-2026-11-23.md) for workload, measurements, and limits.
+# upload with 2 replicas per chunk, then read it back
+./build/dfsctl ./coord remote-upload ./big.bin big 2 $NODES
+./build/dfsctl ./coord remote-inspect big
+./build/dfsctl ./coord remote-download big ./big.out 2 $NODES
 
-UNIX builds also support `remote-upload`, `remote-list`, `remote-inspect`, `remote-download`, `remote-delete`, and explicit `remote-repair`. These commands use the coordinator's local manifest catalog and the node list supplied on each command. See [docs/API.md](docs/API.md) for the multi-node walkthrough and placement limitations.
-
-### Build and test with Docker
-
-Docker Desktop with its Linux engine can provide the Ubuntu build environment on Windows:
-
-```powershell
-.\scripts\test-container.ps1
+# stop a node and download again: reads fail over to the other replica
+# bring it back and repair any missing copies
+./build/dfsctl ./coord remote-repair big 2 $NODES
 ```
 
-The script builds `Dockerfile.test` and runs CTest in a disposable container. The image enables AddressSanitizer and UndefinedBehaviorSanitizer. Its first build downloads Ubuntu packages and GoogleTest.
+There's also a single-directory mode (`dfsctl <dir> upload|list|inspect|download|delete`). All commands are listed in [docs/API.md](docs/API.md).
+
+## Performance
+
+Release build, single node, 64 MiB file, upload plus download in a Docker container: roughly 320–480 MiB/s combined across runs. The method and raw numbers are in [docs/benchmarks](docs/benchmarks/LOCAL-2026-11-23.md). Treat these as a local baseline, not a capacity claim.
 
 ## Repository layout
 
 ```text
-include/dfs/       Public interfaces
-src/               Implementation
-tests/             Unit and integration tests
-docs/              Architecture, decisions, and roadmap
-deploy/            Prometheus scrape example
-scripts/           Container test and benchmark runners
+include/dfs/   public headers (common, storage, net)
+src/           core library, dfsctl CLI, dfsnode server
+tests/         GoogleTest unit tests and shell/CMake integration tests
+docs/          API, HLD, LLD, roadmap, benchmark and learning notes
+deploy/        Prometheus scrape config
+scripts/       Docker test and benchmark runners
 ```
-
-## Design principles
-
-1. Bound memory use; large files must be streamed.
-2. Verify data using cryptographic checksums.
-3. Make failures observable and test recovery through fault injection.
-4. Do not claim distributed guarantees until replication, recovery, and consistency behaviour are implemented and tested.
-
-See the [CLI/API guide](docs/API.md), [high-level design](docs/HLD.md), [low-level design](docs/LLD.md), [delivery roadmap](docs/ROADMAP.md), [architecture notes](docs/ARCHITECTURE.md), and dated [learning notes](docs/learning/).
